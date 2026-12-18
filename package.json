@@ -1,6 +1,6 @@
 {
   "name": "@kevit/mask",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "private": false,
   "description": "Masking helpers for Sensitive data",
   "main": "lib/index.js",
