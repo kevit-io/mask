@@ -253,3 +253,14 @@ describe('getUpdateLogData', () => {
         expect(result).not.toContain('5678');
     });
 });
+
+describe('performance', () => {
+    it('stays fast on long unbroken tokens', () => {
+        const inputs = ['a'.repeat(50000), '1'.repeat(50000), 'a.'.repeat(25000), 'a-1.'.repeat(12500)];
+        const start = Date.now();
+        for (const input of inputs) {
+            mask.getUpdateLogData(input);
+        }
+        expect(Date.now() - start).toBeLessThan(1000);
+    });
+});
