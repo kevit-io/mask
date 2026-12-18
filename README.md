@@ -6,6 +6,11 @@ This is a small utility that helps mask sensitive information from logs, databas
 
 It exposes simple functions that accept a string, an object or an array and replace sensitive data with masked data. Objects keep their keys and shape: only values are masked, and the input is never mutated.
 
+- Hides passwords, tokens, API keys and other secrets by field name
+- Detects Indian (Aadhaar, PAN, GSTIN, UPI, mobile, PIN code), US (SSN, TIN) and EU (IBAN) identifiers, plus emails, cards, IPs, JWTs and more
+- Checks card, Aadhaar and IBAN check digits to avoid masking lookalike numbers
+- Works with CommonJS and ES modules, in Node.js and the browser, with TypeScript types and no dependencies
+
 This can be used inside various hooks such as Mongoose hooks, Express middlewares, in the frontend before rendering data, or before sending data back to the backend.
 
 ## Installation
@@ -13,7 +18,105 @@ This can be used inside various hooks such as Mongoose hooks, Express middleware
 npm install @kevit/mask
 ```
 
-## Usage
+## Quick start: createMasker
+`createMasker` builds a reusable masker with its own settings. Create it once and use it everywhere: in logger hooks, Express middleware, Mongoose hooks or the frontend.
+
+```ts
+import { createMasker } from '@kevit/mask';   // or: const { createMasker } = require('@kevit/mask');
+
+const mask = createMasker();
+
+mask({
+  user: { email: 'abc@xyc.com', mobile: '9833316908', aadhaar: '234123412346' },
+  password: 'hunter2',
+  authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig',
+  card: '4111 1111 1111 1111',
+  orderId: '784512',
+  createdAt: 1734530000000,
+});
+
+/* Output
+{
+  user: { email: 'XXXXXX@XXX.XX', mobile: '9833XXXX08', aadhaar: 'XXXXXXXX2346' },
+  password: '********',
+  authorization: '********',
+  card: '4111 XXXX XXXX 1111',
+  orderId: '784512',              // ordinary numbers are left alone
+  createdAt: 1734530000000
+}
+*/
+```
+
+### What createMasker does differently
+- **Sensitive fields are always hidden.** Values of fields such as `password`, `secret`, `token`, `apiKey`, `authorization`, `cookie`, `session`, `otp`, `pin`, `cvv` and `credentials` are replaced with `********`, whatever they contain, including everything nested inside them. See `DEFAULT_SENSITIVE_KEYS`.
+- **Generic formats need context.** Any 6-digit number looks like a PIN code, and any 9–18 digits look like a bank account. These detectors (PIN code, bank account, passport, driver's licence, date of birth, TIN, health insurance, employee ID, username) only run on fields with a matching name (`pincode`, `accountNumber`, `passportNo`, `dob`, …) or on text after a matching label (`pincode: 360001`). Order IDs, prices and timestamps stay readable.
+- **Check digits are validated.** Card numbers (Luhn), Aadhaar numbers (Verhoeff), IBANs (mod-97), IPv4 addresses and SSNs are only masked when they are valid, so `1234 5678 9012 3456` is left alone.
+- **More secrets are detected:** bearer tokens, JWTs, UPI IDs and GSTINs.
+
+### Options
+```ts
+const mask = createMasker({
+  detectors: ['IN', 'common'],          // country groups and/or detector names; default: all except filePath and timestamp
+  keys: ['customerNote', /^x-api-/i],   // extra fields to hide completely
+  defaultKeys: true,                    // keep the built-in sensitive field list (default true)
+  maskChar: '*',                        // replaces X in masks (default 'X')
+  validate: true,                       // only mask values with valid check digits (default true)
+  redactWith: '[REDACTED]',             // text for hidden fields (default '********')
+  custom: [
+    { name: 'orderId', pattern: /ORD-\d+/g, replace: 'ORD-****' },
+  ],
+});
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `detectors` | all except `filePath`, `timestamp` | Detector names, groups `'IN'`, `'US'`, `'EU'`, `'common'`, or `'all'` |
+| `keys` | `[]` | Extra field names (strings ignore case, `-` and `_`) or regular expressions |
+| `defaultKeys` | `true` | Include `DEFAULT_SENSITIVE_KEYS` |
+| `maskChar` | `'X'` | Single character used in masks |
+| `validate` | `true` | Skip values that fail their check-digit or range check |
+| `redactWith` | `'********'` | Replacement for values of sensitive fields |
+| `custom` | `[]` | Your own `{ name, pattern, replace }` rules, run after the built-in detectors |
+
+| Group | Detectors |
+|---|---|
+| `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `mobile`, `pinCode`, `passport` |
+| `US` | `ssn`, `tin`, `driversLicense`, `healthInsurance` |
+| `EU` | `iban` |
+| `common` | `email`, `creditCard`, `bankAccount`, `ipAddress`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
+
+### Report what was masked
+`withReport` returns the masked data and a list of what was found and where, which is useful for audits (GDPR, India's DPDP Act):
+```ts
+const { result, findings } = createMasker().withReport({
+  user: { email: 'abc@xyc.com', phones: ['9833316908'] },
+  password: 'hunter2',
+});
+// findings:
+// [
+//   { type: 'email',  path: 'user.email',     count: 1 },
+//   { type: 'mobile', path: 'user.phones[0]', count: 1 },
+//   { type: 'key',    path: 'password',       count: 1 }
+// ]
+```
+
+### Validators
+The check-digit validators are exported too: `isValidCardNumber`, `isValidAadhaar`, `isValidIBAN`, `isValidIPv4` and `isValidSSN`.
+
+### Example: Express request logging
+```ts
+import { createMasker } from '@kevit/mask';
+const mask = createMasker();
+
+app.use((req, _res, next) => {
+  logger.info({ path: req.path, body: mask(req.body), headers: mask(req.headers) });
+  next();
+});
+```
+
+## getUpdateLogData and the individual functions
+`getUpdateLogData` and the `updateMaskedX` functions are kept for existing users and behave as before. They mask every value that matches a format, without check-digit validation or field-name context. `getUpdateLogData` also hides sensitive fields such as `password` and `token`.
+
 ### Example with JSON data:
 ```ts
 import { getUpdateLogData } from '@kevit/mask';
@@ -148,14 +251,17 @@ updateMaskedCustom('order ORD-12345', /ORD-\d+/g, 'ORD-*****'); // 'order ORD-**
 | getUpdateLogData | All of the above except usernames in free text and custom patterns | |
 
 ### How getUpdateLogData decides
-- Masking is based on the shape of a value, not on the field name. A 12-digit number is masked as an Aadhaar number wherever it appears.
+- Values of sensitive fields (`password`, `token`, `apiKey`, `otp`, … see `DEFAULT_SENSITIVE_KEYS`) are replaced with `********`.
+- Other masking is based on the shape of a value, not on the field name. A 12-digit number is masked as an Aadhaar number wherever it appears.
 - Usernames are the exception: only values of `username`, `user_name` and `login` fields, and text such as `username: johndoe`, are masked as usernames. Other words are left alone.
-- Some formats are identical, so the first matching rule wins. A driver's licence such as `A1234567` has the same format as a passport number and is masked as `A1XXXX67`. A 16-digit bank account number looks like a card number and is masked as `1234XXXXXXXX3456`. To mask these exactly, call the individual function on the field.
+- Some formats are identical, so the first matching rule wins. A driver's licence such as `A1234567` has the same format as a passport number and is masked as `A1XXXX67`. A 16-digit bank account number looks like a card number and is masked as `1234XXXXXXXX3456`. To mask these exactly, use `createMasker`, which uses field names to tell them apart, or call the individual function on the field.
 
 ## Development
-Running the tests needs Node.js 22.12 or later. The published package itself has no runtime dependencies.
+Building and running the tests needs Node.js 22.18 or later. The published package itself has no runtime dependencies and runs on any current Node.js version and in browsers.
 ```bash
 npm install
-npm test        # run the test suite
-npm run build   # compile to lib/
+npm run typecheck   # type-check src and tests
+npm test            # run the test suite
+npm run build       # build lib/ (CommonJS + ESM + types)
+npm run test:dist   # load the built package through require and import
 ```
