@@ -153,6 +153,7 @@ updateMaskedCustom('order ORD-12345', /ORD-\d+/g, 'ORD-*****'); // 'order ORD-**
 - Some formats are identical, so the first matching rule wins. A driver's licence such as `A1234567` has the same format as a passport number and is masked as `A1XXXX67`. A 16-digit bank account number looks like a card number and is masked as `1234XXXXXXXX3456`. To mask these exactly, call the individual function on the field.
 
 ## Development
+Running the tests needs Node.js 22.12 or later. The published package itself has no runtime dependencies.
 ```bash
 npm install
 npm test        # run the test suite
