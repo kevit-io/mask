@@ -7,7 +7,7 @@ This is a small utility that helps mask sensitive information from logs, databas
 It exposes simple functions that accept a string, an object or an array and replace sensitive data with masked data. Objects keep their keys and shape: only values are masked, and the input is never mutated.
 
 - Hides passwords, tokens, API keys and other secrets by field name
-- Detects Indian (Aadhaar, PAN, GSTIN, UPI, mobile, PIN code), US (SSN, TIN) and EU (IBAN) identifiers, plus emails, cards, IPs, JWTs and more
+- Detects Indian (Aadhaar, PAN, GSTIN, UPI, IFSC, voter ID, driving licence, mobile, PIN code), US (SSN, TIN) and EU (IBAN) identifiers, plus emails, international phone numbers, cards, IPs, JWTs and more
 - Checks card, Aadhaar and IBAN check digits to avoid masking lookalike numbers
 - Works with CommonJS and ES modules, in Node.js and the browser, with TypeScript types and no dependencies
 - Ready-made add-ons for pino, winston, Express and Mongoose
@@ -53,7 +53,8 @@ mask({
 - **Secrets inside text are hidden.** In a log line or a stringified JSON body, the value after a sensitive label is replaced: `password=hunter2` becomes `password=********`, `{"token":"abc"}` becomes `{"token":"********"}` (JSON stays valid) and `Authorization: Bearer abc…` becomes `Authorization: Bearer ********`.
 - **Generic formats need context.** Any 6-digit number looks like a PIN code, and any 9–18 digits look like a bank account. These detectors (PIN code, bank account, passport, driver's licence, date of birth, TIN, health insurance, employee ID, username) only run on fields with a matching name (`pincode`, `accountNumber`, `passportNo`, `dob`, …) or on text after a matching label (`pincode: 360001`). Order IDs, prices and timestamps stay readable.
 - **Check digits are validated.** Card numbers (Luhn), Aadhaar numbers (Verhoeff), IBANs (mod-97), IPv4 addresses and SSNs are only masked when they are valid, so `1234 5678 9012 3456` is left alone.
-- **More secrets are detected:** bearer tokens, JWTs, UPI IDs and GSTINs.
+- **More secrets are detected:** bearer tokens, JWTs, UPI IDs, GSTINs, IFSC codes, Indian driving licences, voter IDs (on matching fields and labels) and international phone numbers.
+- **Codes stay readable.** A 10-digit number inside a code such as `INV-9876543210` or `ORDER_9876543210` is not masked as a mobile number.
 
 ### Options
 ```ts
@@ -82,10 +83,10 @@ const mask = createMasker({
 
 | Group | Detectors |
 |---|---|
-| `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `mobile`, `pinCode`, `passport` |
+| `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `ifsc`, `voterId`, `drivingLicenseIN`, `mobile`, `pinCode`, `passport` |
 | `US` | `ssn`, `tin`, `driversLicense`, `healthInsurance` |
 | `EU` | `iban` |
-| `common` | `email`, `creditCard`, `bankAccount`, `ipAddress`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
+| `common` | `email`, `phone`, `creditCard`, `bankAccount`, `ipAddress`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
 
 ### Report what was masked
 `withReport` returns the masked data and a list of what was found and where, which is useful for audits (GDPR, India's DPDP Act):
