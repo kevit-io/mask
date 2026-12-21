@@ -10,6 +10,7 @@ It exposes simple functions that accept a string, an object or an array and repl
 - Detects Indian (Aadhaar, PAN, GSTIN, UPI, IFSC, voter ID, driving licence, mobile, PIN code), US (SSN, TIN) and EU (IBAN) identifiers, plus emails, international phone numbers, cards, IPs, JWTs and more
 - Checks card, Aadhaar and IBAN check digits to avoid masking lookalike numbers
 - Works with CommonJS and ES modules, in Node.js and the browser, with TypeScript types and no dependencies
+- Ready-made add-ons for pino, winston, Express and Mongoose
 
 This can be used inside various hooks such as Mongoose hooks, Express middlewares, in the frontend before rendering data, or before sending data back to the backend.
 
@@ -105,15 +106,51 @@ const { result, findings } = createMasker().withReport({
 ### Validators
 The check-digit validators are exported too: `isValidCardNumber`, `isValidAadhaar`, `isValidIBAN`, `isValidIPv4` and `isValidSSN`.
 
-### Example: Express request logging
-```ts
-import { createMasker } from '@kevit/mask';
-const mask = createMasker();
+## Logger and framework add-ons
+Each add-on takes an optional masker (from `createMasker`, or `getUpdateLogData`) and uses `createMasker()` by default. They don't import the libraries they work with, so the package still has no dependencies.
 
-app.use((req, _res, next) => {
-  logger.info({ path: req.path, body: mask(req.body), headers: mask(req.headers) });
-  next();
+### pino
+Masks the object you log and the message. Errors stay Errors, with their message and stack masked.
+```ts
+import pino from 'pino';
+import { pinoMaskOptions } from '@kevit/mask';
+
+const logger = pino({ ...pinoMaskOptions(), level: 'info' });
+logger.info({ user: { email: 'abc@xyc.com' }, password: 'hunter2' }, 'login for 9833316908');
+// {"level":30,...,"user":{"email":"XXXXXX@XXX.XX"},"password":"********","msg":"login for 9833XXXX08"}
+```
+
+### winston
+Masks every field of a log entry except `level`. Put it after `format.splat()` and before the format that writes the line.
+```ts
+import winston from 'winston';
+import { winstonMaskFormat } from '@kevit/mask';
+
+const logger = winston.createLogger({
+  format: winston.format.combine(winston.format.splat(), winstonMaskFormat(), winston.format.json()),
+  transports: [new winston.transports.Console()],
 });
+```
+
+### Express request logging
+`requestLogger` logs each request once its response has finished, with the URL, query, params, headers and body masked. `maskRequest(req)` returns the same masked entry if you'd rather log it yourself.
+```ts
+import { requestLogger } from '@kevit/mask';
+
+app.use(express.json());
+app.use(requestLogger({ log: (entry) => logger.info(entry) }));
+// { method: 'POST', url: '/login?token=***', body: { email: 'XXXXXX@XXX.XX', password: '********' },
+//   headers: { authorization: '********', ... }, statusCode: 201, durationMs: 5, ... }
+```
+Options: `log` (default `console.info`), `mask`, `headers: false` and `body: false` to leave those out.
+
+### Mongoose
+Adds `doc.toMaskedJSON()`. With `toJSON: true` (or `toObject: true`) it also masks that output, after any transform the schema already has, so API responses are masked too.
+```ts
+import { mongooseMaskPlugin } from '@kevit/mask';
+
+userSchema.plugin(mongooseMaskPlugin, { toJSON: true });
+JSON.stringify(user); // {"email":"XXXXXX@XXX.XX","password":"********",...}
 ```
 
 ## getUpdateLogData and the individual functions

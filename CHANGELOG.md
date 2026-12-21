@@ -2,10 +2,11 @@
 
 All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.1.0 (2026-12-21)
 
 ### Added
 - `createMasker` detects IFSC codes (`SBIN0001234` → `SBIN0XXXXXX`), Indian driving licence numbers (`MH12 20110012345` → `MH12 XXXXXXXX345`), voter IDs on matching fields and labels (`ABC1234567` → `AXXXXXX567`) and international phone numbers (`+44 20 7946 0958` → `+44 XX XXXX XX58`). They are in the `IN` and `common` groups.
+- Add-ons for loggers and frameworks: `pinoMaskOptions()` for pino, `winstonMaskFormat()` for winston, `requestLogger()` and `maskRequest()` for Express, and `mongooseMaskPlugin` for Mongoose. They take any masker and add no dependencies.
 
 ### Fixed
 - A 10-digit number inside a code such as `INV-9876543210` or `ORDER_9876543210` is no longer masked as a mobile number, in `createMasker` and `updateMaskedMobileNumber`. (`getUpdateLogData` still masks such numbers, as a bank account, because it doesn't use field names.)
