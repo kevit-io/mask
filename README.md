@@ -257,6 +257,15 @@ updateMaskedCustom('order ORD-12345', /ORD-\d+/g, 'ORD-*****'); // 'order ORD-**
 - Usernames are the exception: only values of `username`, `user_name` and `login` fields, and text such as `username: johndoe`, are masked as usernames. Other words are left alone.
 - Some formats are identical, so the first matching rule wins. A driver's licence such as `A1234567` has the same format as a passport number and is masked as `A1XXXX67`. A 16-digit bank account number looks like a card number and is masked as `1234XXXXXXXX3456`. To mask these exactly, use `createMasker`, which uses field names to tell them apart, or call the individual function on the field.
 
+## Upgrading from 1.x to 2.0.0
+2.0.0 adds `createMasker` and keeps every 1.x function, but three changes can affect existing code:
+
+- **`getUpdateLogData` hides more.** Values of sensitive fields (`password`, `accessToken`, `apiKey`, `x-api-key`, `set-cookie`, `otp`, … see `DEFAULT_SENSITIVE_KEYS`) become `********`, and so do values after those labels inside text, such as `password=hunter2` or `{"token":"abc"}`. In 1.x they were left as they were. If a test or log parser expects the old output, update it.
+- **Only the package root can be imported.** The new `exports` map means deep imports such as `@kevit/mask/lib/helper/mask.helper` no longer resolve. Import from `@kevit/mask` instead; every function is exported there.
+- **ES module build.** `import` now loads `lib/index.mjs` and `require` loads `lib/index.js`. Both export the same functions.
+
+Running the published package needs no particular Node.js version. Building and testing the repository needs Node.js 22.18 or later.
+
 ## Development
 Building and running the tests needs Node.js 22.18 or later. The published package itself has no runtime dependencies and runs on any current Node.js version and in browsers.
 ```bash
