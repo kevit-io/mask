@@ -1,6 +1,9 @@
-import { isValidAadhaar, isValidCardNumber, isValidIBAN, isValidIPv4, isValidSSN } from './validators';
+import { isValidAadhaar, isValidCardNumber, isValidIBAN, isValidIPv4, isValidIPv6, isValidSSN } from './validators';
 
 export type DetectorName =
+    | 'privateKey'
+    | 'urlCredentials'
+    | 'apiKey'
     | 'bearerToken'
     | 'jwt'
     | 'gstin'
@@ -16,6 +19,7 @@ export type DetectorName =
     | 'pinCode'
     | 'passport'
     | 'ipAddress'
+    | 'ipv6'
     | 'ssn'
     | 'creditCard'
     | 'driversLicense'
@@ -40,6 +44,11 @@ export interface Detector {
     groups: GroupName[];
     /** Global regular expression that finds candidates. */
     pattern: RegExp;
+    /**
+     * Broader pattern used where the field name or label already says what the
+     * value is (for example ISO date-times in a `dob` field). createMasker only.
+     */
+    contextPattern?: RegExp;
     /** Builds the masked text. `groups` are the pattern's capture groups. */
     mask: (match: string, maskChar: string, groups: string[]) => string;
     /** Optional check-digit or range check; used when validation is on. */
@@ -79,6 +88,31 @@ const maskDigits = (value: string, start: number, keep: number, maskChar: string
  */
 export const DETECTORS: Detector[] = [
     {
+        // -----BEGIN RSA PRIVATE KEY----- ... -> -----BEGIN PRIVATE KEY-----[REDACTED]-----END PRIVATE KEY-----
+        name: 'privateKey',
+        groups: ['common'],
+        pattern: /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]{0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY-----/g,
+        mask: () => '-----BEGIN PRIVATE KEY-----[REDACTED]-----END PRIVATE KEY-----',
+    },
+    {
+        // postgres://admin:s3cr3t@db.example.com -> postgres://admin:********@db.example.com
+        name: 'urlCredentials',
+        groups: ['common'],
+        pattern: /\b([a-zA-Z][a-zA-Z0-9+.-]{1,30}:\/\/)([^:\/\s@]{0,256}):([^@\/\s]{1,256})@/g,
+        mask: (_m, _c, [scheme, user]) => `${scheme}${user}:********@`,
+    },
+    {
+        // AKIAIOSFODNN7EXAMPLE -> AKIA********, ghp_..., sk_live_..., sk-proj-..., xoxb-..., AIza...
+        name: 'apiKey',
+        groups: ['common'],
+        pattern:
+            /\b(?:(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,255}|xox[abprs]-[A-Za-z0-9-]{10,255}|AIza[0-9A-Za-z_-]{35})\b|(?<![\w-])sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,255}/g,
+        mask: (m) => {
+            const prefix = /^(?:sk-(?:proj-|ant-)?|(?:sk|rk|pk)_(?:live|test)_|github_pat_|gh[pousr]_|xox[abprs]-|AKIA|ASIA|AIza)/.exec(m);
+            return (prefix ? prefix[0] : m.slice(0, 4)) + '********';
+        },
+    },
+    {
         // Authorization: Bearer abc.def -> Bearer XXXXXXXX
         name: 'bearerToken',
         groups: ['common'],
@@ -103,8 +137,9 @@ export const DETECTORS: Detector[] = [
         // 123456789012 -> XXXXXXXX9012
         name: 'aadhaar',
         groups: ['IN'],
-        pattern: /\b\d{12}\b/g,
-        mask: (m, c) => keepEnds(m, 0, 4, c),
+        // 234123412346, 2341 2341 2346 or 2341-2341-2346, but not part of a longer number
+        pattern: /(?<!\d[ -]?)\b\d{4}([ -]?)\d{4}\1\d{4}\b(?![ -]?\d)/g,
+        mask: (m, c) => maskDigits(m, 0, 4, c),
         validate: isValidAadhaar,
     },
     {
@@ -127,7 +162,7 @@ export const DETECTORS: Detector[] = [
         name: 'email',
         groups: ['common'],
         // The look-behind starts matches only at the beginning of a run, keeping long inputs linear.
-        pattern: /(?<![a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+        pattern: /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu,
         mask: (_m, c) => withChar('XXXXXX@XXX.XX', c),
     },
     {
@@ -168,6 +203,9 @@ export const DETECTORS: Detector[] = [
         groups: ['common'],
         pattern:
             /\b(?:(?:0?[1-9]|[12]\d|3[01])[\/-](?:0?[1-9]|1[012])[\/-]\d{4}|\d{4}[\/-](?:0?[1-9]|1[012])[\/-](?:0?[1-9]|[12]\d|3[01]))\b(?!T\d)/g,
+        // In a dob field or after a dob label, ISO date-times such as 1990-01-01T00:00:00Z count too.
+        contextPattern:
+            /\b(?:(?:0?[1-9]|[12]\d|3[01])[\/-](?:0?[1-9]|1[012])[\/-]\d{4}|\d{4}[\/-](?:0?[1-9]|1[012])[\/-](?:0?[1-9]|[12]\d|3[01])(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?)\b/g,
         mask: (_m, c) => withChar('XX/XX/XXXX', c),
         context: { key: /dob|birth/i, label: 'dob|birth|born' },
     },
@@ -196,6 +234,13 @@ export const DETECTORS: Detector[] = [
         validate: isValidIPv4,
     },
     {
+        // 2001:0db8:85a3::8a2e:0370:7334 -> 2001:****:****
+        name: 'ipv6',
+        groups: ['common'],
+        pattern: /(?<![\w:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?::\d{1,3}(?:\.\d{1,3}){3})?(?![\w:.])/g,
+        mask: (m) => (isValidIPv6(m) ? `${m.split(':')[0] || ''}:****:****` : m),
+    },
+    {
         // 123-45-6789 -> XXX-XX-XXXX
         name: 'ssn',
         groups: ['US'],
@@ -207,8 +252,9 @@ export const DETECTORS: Detector[] = [
         // 1234-5678-9876-5432 -> 1234-XXXX-XXXX-5432
         name: 'creditCard',
         groups: ['common'],
-        pattern: /\b(\d{4})([- ]?)\d{4}\2\d{4}\2(\d{4})\b/g,
-        mask: (_m, c, [first, sep, last]) => `${first}${sep}${fill(4, c)}${sep}${fill(4, c)}${sep}${last}`,
+        // 16 digits in groups of 4, or 15-digit American Express (3782 822463 10005)
+        pattern: /\b(?:\d{4}([- ]?)\d{4}\1\d{4}\1\d{4}|3[47]\d{2}([- ]?)\d{6}\2\d{5})\b/g,
+        mask: (m, c) => maskDigits(m, 4, 4, c),
         validate: isValidCardNumber,
     },
     {
@@ -300,7 +346,8 @@ export const DETECTORS: Detector[] = [
         // @johndoe -> @****** (not the @ inside an email address)
         name: 'socialMediaHandle',
         groups: ['common'],
-        pattern: /(?<![\w.])@\w+/g,
+        // Not the @ inside an email address or after a masked password in a URL.
+        pattern: /(?<![\w.*])@\w+/g,
         mask: () => '@******',
     },
     {

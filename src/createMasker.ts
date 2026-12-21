@@ -160,7 +160,11 @@ export const createMasker = (options: MaskerOptions = {}): Masker => {
                     if (!detector.context) {
                         text = runDetector(detector, text, ctx);
                     } else if (key !== undefined && detector.context.key.test(key)) {
-                        text = runDetector(detector, text, ctx);
+                        text = runDetector(
+                            detector.contextPattern ? { ...detector, pattern: detector.contextPattern } : detector,
+                            text,
+                            ctx,
+                        );
                     } else {
                         text = runLabelled(detector, text, ctx);
                     }
