@@ -1,14 +1,34 @@
 {
   "name": "@kevit/mask",
-  "version": "1.1.1",
+  "version": "2.0.0",
   "private": false,
-  "description": "Masking helpers for Sensitive data",
+  "description": "Mask PII and secrets (Aadhaar, PAN, cards, emails, tokens, passwords) in logs and objects",
   "main": "lib/index.js",
+  "module": "lib/index.mjs",
   "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/index.d.mts",
+        "default": "./lib/index.mjs"
+      },
+      "require": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "sideEffects": false,
   "scripts": {
-    "build": "tsc",
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "prepublishOnly": "npm run build && npm test"
+    "test:dist": "node scripts/check-dist.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test && npm run test:dist"
   },
   "author": "Darshit Mehta <darshit.mehta@kevit.io>",
   "repository": {
@@ -18,14 +38,28 @@
   "keywords": [
     "data-mask",
     "mask",
-    "masking"
+    "masking",
+    "pii",
+    "redact",
+    "redaction",
+    "privacy",
+    "gdpr",
+    "dpdp",
+    "logging",
+    "sensitive-data",
+    "aadhaar",
+    "pan",
+    "gstin",
+    "upi",
+    "credit-card",
+    "jwt",
+    "express",
+    "typescript"
   ],
   "license": "GPL-3",
   "devDependencies": {
-    "typescript": "^4.9.5",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3",
     "vitest": "^5.1.2"
-  },
-  "files": [
-    "lib"
-  ]
+  }
 }

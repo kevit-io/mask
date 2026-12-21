@@ -1,0 +1,193 @@
+import { Detector, DetectorName, DETECTORS, GROUP_NAMES, GroupName } from './core/detectors';
+import {
+    DEFAULT_REDACTION,
+    DEFAULT_SENSITIVE_KEYS,
+    keyMatcher,
+    redactLabelledSecrets,
+    RunContext,
+    runDetector,
+    runLabelled,
+    walk,
+} from './core/engine';
+
+export interface CustomRule {
+    /** Name reported in findings. */
+    name: string;
+    /** Pattern to find. The g flag is added if missing. */
+    pattern: RegExp;
+    /** Replacement string (as for String.prototype.replace) or function. */
+    replace: string | ((match: string, ...groups: string[]) => string);
+}
+
+export interface MaskerOptions {
+    /**
+     * Detectors to run: detector names (`'email'`), country groups (`'IN'`,
+     * `'US'`, `'EU'`, `'common'`) or `'all'`. Defaults to every detector except
+     * the opt-in ones (`filePath`, `timestamp`), which run only when named.
+     */
+    detectors?: (DetectorName | GroupName | 'all')[];
+    /** Extra property names whose whole value is hidden. Strings match whole keys (case, `-` and `_` ignored). */
+    keys?: (string | RegExp)[];
+    /** Include DEFAULT_SENSITIVE_KEYS (password, token, apiKey, …). Default true. */
+    defaultKeys?: boolean;
+    /** Character used instead of X. Default 'X'. */
+    maskChar?: string;
+    /** Skip values that fail their checksum or range check (cards, Aadhaar, IBAN, IPv4, SSN). Default true. */
+    validate?: boolean;
+    /** Text that replaces values under sensitive keys. Default '********'. */
+    redactWith?: string;
+    /** Your own patterns, run after the built-in detectors. */
+    custom?: CustomRule[];
+}
+
+export interface Finding {
+    /** Detector name, custom rule name, or 'key' for a sensitive field. */
+    type: string;
+    /** Where it was found, e.g. `user.contacts[0].email`. Empty for a plain string input. */
+    path: string;
+    /** How many values of this type were masked at this path. */
+    count: number;
+}
+
+export interface Masker {
+    /** Masks a string, object or array and returns a masked copy of the same type. */
+    (data: any): any;
+    /** Same as calling the masker, and also lists what was masked and where. */
+    withReport(data: any): { result: any; findings: Finding[] };
+}
+
+const isGroup = (value: string): value is GroupName => (GROUP_NAMES as string[]).indexOf(value) !== -1;
+
+const selectDetectors = (selection: MaskerOptions['detectors']): Detector[] => {
+    if (!selection) {
+        return DETECTORS.filter((d) => !d.optIn);
+    }
+    const known = DETECTORS.map((d) => d.name as string);
+    for (const item of selection) {
+        if (item !== 'all' && !isGroup(item) && known.indexOf(item) === -1) {
+            throw new Error(
+                `@kevit/mask: unknown detector "${item}". Use one of: all, ${GROUP_NAMES.join(', ')}, ${known.join(', ')}`,
+            );
+        }
+    }
+    return DETECTORS.filter(
+        (d) =>
+            selection.indexOf('all') !== -1 ||
+            selection.indexOf(d.name) !== -1 ||
+            (!d.optIn && d.groups.some((group) => selection.indexOf(group) !== -1)),
+    );
+};
+
+const toGlobal = (pattern: RegExp): RegExp =>
+    pattern.flags.indexOf('g') === -1 ? new RegExp(pattern.source, pattern.flags + 'g') : pattern;
+
+/**
+ * Splits the arguments of a String.prototype.replace callback into the match,
+ * its capture groups, the offset, the whole string and the named groups.
+ */
+const replaceArgs = (args: any[]) => {
+    const named = typeof args[args.length - 1] === 'object' ? (args[args.length - 1] as Record<string, string>) : undefined;
+    const end = named ? args.length - 1 : args.length;
+    return {
+        match: args[0] as string,
+        captures: args.slice(1, end - 2) as (string | undefined)[],
+        offset: args[end - 2] as number,
+        input: args[end - 1] as string,
+        named,
+    };
+};
+
+/** Expands `$1`, `$<name>`, `$&`, `` $` ``, `$'` and `$$` in a replacement string, as String.prototype.replace does. */
+const expandReplacement = (replacement: string, { match, captures, offset, input, named }: ReturnType<typeof replaceArgs>) =>
+    replacement.replace(/\$(\$|&|`|'|<([^>]*)>|\d{1,2})/g, (token: string, code: string, name?: string) => {
+        if (code === '$') return '$';
+        if (code === '&') return match;
+        if (code === '`') return input.slice(0, offset);
+        if (code === "'") return input.slice(offset + match.length);
+        if (name !== undefined) return named ? named[name] ?? '' : token;
+        const two = Number(code);
+        if (code.length === 2 && two >= 1 && two <= captures.length) return captures[two - 1] ?? '';
+        const one = Number(code[0]);
+        if (one >= 1 && one <= captures.length) return (captures[one - 1] ?? '') + code.slice(1);
+        return token;
+    });
+
+/**
+ * Creates a reusable masker with its own settings.
+ *
+ * @example
+ * const mask = createMasker({ detectors: ['IN', 'common'], keys: ['customerNote'], maskChar: '*' });
+ * logger.info(mask(req.body));
+ */
+export const createMasker = (options: MaskerOptions = {}): Masker => {
+    const maskChar = options.maskChar ?? 'X';
+    if (typeof maskChar !== 'string' || maskChar.length !== 1) {
+        throw new Error('@kevit/mask: maskChar must be a single character');
+    }
+    const detectors = selectDetectors(options.detectors);
+    const validate = options.validate ?? true;
+    const redactWith = options.redactWith ?? DEFAULT_REDACTION;
+    const keys = [...(options.defaultKeys === false ? [] : DEFAULT_SENSITIVE_KEYS), ...(options.keys ?? [])];
+    const isSensitiveKey = keys.length ? keyMatcher(keys) : undefined;
+    const custom = (options.custom ?? []).map((rule) => ({ ...rule, pattern: toGlobal(rule.pattern) }));
+
+    const run = (data: any, report?: Map<string, Finding>) => {
+        const record = (type: string, path: string) => {
+            if (!report) {
+                return;
+            }
+            const id = `${type}\u0000${path}`;
+            const finding = report.get(id);
+            if (finding) {
+                finding.count += 1;
+            } else {
+                report.set(id, { type, path, count: 1 });
+            }
+        };
+
+        return walk(data, {
+            isSensitiveKey,
+            redact: (_value, path) => {
+                record('key', path);
+                return redactWith;
+            },
+            maskString: (value, key, path) => {
+                const ctx: RunContext = { maskChar, validate, onMatch: (type) => record(type, path) };
+                let text = isSensitiveKey
+                    ? redactLabelledSecrets(value, isSensitiveKey, redactWith, () => record('key', path))
+                    : value;
+                for (const detector of detectors) {
+                    if (!detector.context) {
+                        text = runDetector(detector, text, ctx);
+                    } else if (key !== undefined && detector.context.key.test(key)) {
+                        text = runDetector(detector, text, ctx);
+                    } else {
+                        text = runLabelled(detector, text, ctx);
+                    }
+                }
+                for (const rule of custom) {
+                    text = text.replace(rule.pattern, (...args: any[]) => {
+                        const parts = replaceArgs(args);
+                        const replaced =
+                            typeof rule.replace === 'function'
+                                ? rule.replace(parts.match, ...parts.captures.map((group) => group ?? ''))
+                                : expandReplacement(rule.replace, parts);
+                        if (replaced !== parts.match) {
+                            record(rule.name, path);
+                        }
+                        return replaced;
+                    });
+                }
+                return text;
+            },
+        });
+    };
+
+    const masker = ((data: any) => run(data)) as Masker;
+    masker.withReport = (data: any) => {
+        const report = new Map<string, Finding>();
+        const result = run(data, report);
+        return { result, findings: Array.from(report.values()) };
+    };
+    return masker;
+};
