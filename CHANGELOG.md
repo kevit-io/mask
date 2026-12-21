@@ -11,11 +11,14 @@ All notable changes to `@kevit/mask` are listed here. The project follows [Seman
 - 15-digit American Express card numbers are masked.
 - Email addresses with non-English letters (`josé@exämple.com`) are masked whole.
 - In `createMasker`, ISO date-times in date-of-birth fields and after date-of-birth labels (`birthDate: '1990-01-01T00:00:00Z'`) are masked. Other timestamps stay readable.
+- `pinoMaskOptions()` no longer turns `req` and `res` objects into `{}` when used with Fastify or pino-http. It now leaves them to `req`/`res` serializers, which it provides, and masks what they write.
 - Passwords in connection strings and URLs (`postgres://admin:s3cr3t@db…`) are hidden instead of being garbled as an email address.
 
 ### Added
 - `createMasker` options `paths` (hide values by path, with `[*]`, `*` and `**` wildcards) and `remove` (leave fields out of the result).
 - `maskStyle`: `'full'`, `'fixed'` (hides the length) and `'hash'` (`[mobile:3f9c…]`, stable per value, with an optional `hashSalt`), besides the default `'partial'`.
+- Add-ons: `MaskingNestLogger` for NestJS, `axiosMaskInterceptors()` and `maskAxiosError()` for Axios, and Fastify support through `pinoMaskOptions()`.
+- A `mask` command (`npx @kevit/mask app.log`) that masks log files or standard input, parsing JSON lines field by field.
 - An opt-in `personal` group with `personName` and `address` detectors for name and address fields and labels, and a `'default'` choice in `detectors` so you can write `['default', 'personal']`.
 - New detectors, also used by `getUpdateLogData`: `apiKey` (AWS, GitHub, Stripe, OpenAI-style, Slack and Google keys, keeping their prefix), `privateKey` (PEM private keys), `urlCredentials` and `ipv6`. `isValidIPv6` is exported.
 

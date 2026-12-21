@@ -19,8 +19,12 @@
     },
     "./package.json": "./package.json"
   },
+  "bin": {
+    "mask": "bin/mask.cjs"
+  },
   "files": [
-    "lib"
+    "lib",
+    "bin"
   ],
   "sideEffects": false,
   "scripts": {

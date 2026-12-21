@@ -48,18 +48,45 @@ const maskRecord = (record: Record<string, any>, mask: (data: any) => any, skip:
     return result;
 };
 
+/** Keys under which pino and Fastify log live request and response objects, which their serializers turn into plain data. */
+const SERIALIZED_KEYS = ['req', 'res', 'request', 'reply', 'response'];
+
+const isPlainData = (value: unknown): boolean => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        return true;
+    }
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+};
+
 /**
- * Options for pino that mask every log line: the object you log and any string
- * arguments, such as the message.
+ * Options for pino (and Fastify's logger) that mask every log line: the object
+ * you log, any string arguments such as the message, and the request and
+ * response that `req`/`res` serializers write.
  *
  * @example
  * const logger = pino({ ...pinoMaskOptions(), level: 'info' });
+ * const app = Fastify({ logger: pinoMaskOptions() });
  */
 export const pinoMaskOptions = (mask?: MaskFunction) => {
     const run = resolveMask(mask);
     return {
         formatters: {
-            log: (object: Record<string, any>) => maskRecord(object, run),
+            log: (object: Record<string, any>) => {
+                // Live request/response objects are left for the serializers below, which mask what they write.
+                const skip = Object.keys(object).filter((key) => SERIALIZED_KEYS.indexOf(key) !== -1 && !isPlainData(object[key]));
+                return maskRecord(object, run, skip);
+            },
+        },
+        serializers: {
+            req: (req: any) =>
+                run({
+                    method: req.method,
+                    url: req.originalUrl ?? req.url,
+                    host: req.hostname ?? req.headers?.host,
+                    remoteAddress: req.ip ?? req.socket?.remoteAddress,
+                }),
+            res: (res: any) => ({ statusCode: res.statusCode }),
         },
         hooks: {
             logMethod(this: unknown, args: any[], method: (...args: any[]) => void) {
@@ -183,3 +210,137 @@ export const mongooseMaskPlugin = (schema: any, options: MongooseMaskOptions = {
         });
     }
 };
+
+export interface AxiosMaskOptions {
+    mask?: MaskFunction;
+    /** Receives one masked entry per request, response and failed request. Default: console.info. */
+    log?: (entry: Record<string, any>) => void;
+    /** Include request and response bodies. Default true. */
+    body?: boolean;
+    /** Include request headers. Default true. */
+    headers?: boolean;
+}
+
+/** The parts of an axios error that maskAxiosError reads. */
+export interface AxiosErrorLike {
+    message?: string;
+    code?: string;
+    config?: { method?: string; url?: string; baseURL?: string; headers?: any; data?: any };
+    response?: { status?: number; data?: any; headers?: any };
+}
+
+/**
+ * Turns an axios error into a masked, log-ready object. Axios errors carry the
+ * request config, including the Authorization header, so log this instead of
+ * the error itself.
+ */
+export const maskAxiosError = (error: AxiosErrorLike, mask?: MaskFunction) =>
+    resolveMask(mask)({
+        message: error.message,
+        code: error.code,
+        method: error.config?.method?.toUpperCase(),
+        url: error.config?.url,
+        status: error.response?.status,
+        requestHeaders: error.config?.headers,
+        responseData: error.response?.data,
+    });
+
+/**
+ * Adds request and response interceptors to an axios instance that log every
+ * outgoing call with its URL, headers and bodies masked. Returns a function
+ * that removes them again.
+ *
+ * @example
+ * const stop = axiosMaskInterceptors(axios, { log: (entry) => logger.info(entry) });
+ */
+export const axiosMaskInterceptors = (
+    instance: { interceptors: { request: any; response: any } },
+    options: AxiosMaskOptions = {},
+) => {
+    const run = resolveMask(options.mask);
+    const log = options.log ?? ((entry: Record<string, any>) => console.info(entry));
+    const started = new WeakMap<object, number>();
+    const requestId = instance.interceptors.request.use((config: any) => {
+        started.set(config, Date.now());
+        const entry: Record<string, any> = { type: 'request', method: config.method?.toUpperCase(), url: config.url };
+        if (options.headers !== false && config.headers) entry.headers = { ...config.headers };
+        if (options.body !== false && config.data !== undefined) entry.body = config.data;
+        log(run(entry));
+        return config;
+    });
+    const duration = (config: any) => (config && started.has(config) ? Date.now() - (started.get(config) as number) : undefined);
+    const responseId = instance.interceptors.response.use(
+        (response: any) => {
+            const entry: Record<string, any> = {
+                type: 'response',
+                method: response.config?.method?.toUpperCase(),
+                url: response.config?.url,
+                status: response.status,
+                durationMs: duration(response.config),
+            };
+            if (options.body !== false && response.data !== undefined) entry.body = response.data;
+            log(run(entry));
+            return response;
+        },
+        (error: any) => {
+            log({ type: 'error', ...maskAxiosError(error, run), durationMs: duration(error?.config) });
+            return Promise.reject(error);
+        },
+    );
+    return () => {
+        instance.interceptors.request.eject(requestId);
+        instance.interceptors.response.eject(responseId);
+    };
+};
+
+/** The methods of a NestJS LoggerService. */
+export interface NestLoggerLike {
+    log(message: any, ...optionalParams: any[]): any;
+    error(message: any, ...optionalParams: any[]): any;
+    warn(message: any, ...optionalParams: any[]): any;
+    debug?(message: any, ...optionalParams: any[]): any;
+    verbose?(message: any, ...optionalParams: any[]): any;
+    fatal?(message: any, ...optionalParams: any[]): any;
+}
+
+/**
+ * A NestJS logger that masks every message and extra argument before passing
+ * them on to another logger (by default Nest's own ConsoleLogger, or console).
+ *
+ * @example
+ * const app = await NestFactory.create(AppModule, { bufferLogs: true });
+ * app.useLogger(new MaskingNestLogger(new ConsoleLogger()));
+ */
+export class MaskingNestLogger implements NestLoggerLike {
+    private readonly inner: NestLoggerLike;
+    private readonly run: (data: any) => any;
+
+    constructor(inner: NestLoggerLike = console as unknown as NestLoggerLike, mask?: MaskFunction) {
+        this.inner = inner;
+        this.run = resolveMask(mask);
+    }
+
+    private forward(level: keyof NestLoggerLike, message: any, params: any[]) {
+        const target = (this.inner[level] ?? this.inner.log) as (...args: any[]) => any;
+        return target.call(this.inner, this.run(message), ...params.map((param) => this.run(param)));
+    }
+
+    log(message: any, ...optionalParams: any[]) {
+        return this.forward('log', message, optionalParams);
+    }
+    error(message: any, ...optionalParams: any[]) {
+        return this.forward('error', message, optionalParams);
+    }
+    warn(message: any, ...optionalParams: any[]) {
+        return this.forward('warn', message, optionalParams);
+    }
+    debug(message: any, ...optionalParams: any[]) {
+        return this.forward('debug', message, optionalParams);
+    }
+    verbose(message: any, ...optionalParams: any[]) {
+        return this.forward('verbose', message, optionalParams);
+    }
+    fatal(message: any, ...optionalParams: any[]) {
+        return this.forward('fatal', message, optionalParams);
+    }
+}
