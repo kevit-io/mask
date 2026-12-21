@@ -1,11 +1,51 @@
 import { Detector } from './detectors';
 
+/**
+ * How a detected value is replaced:
+ * - `partial` (default): each detector's own mask, which keeps a few characters (`9833XXXX08`)
+ * - `full`: every letter and digit becomes the mask character, keeping separators and length
+ * - `fixed`: the whole value becomes `********`, hiding its length too
+ * - `hash`: the value becomes `[type:hash]`, the same for the same value, so log lines can be matched up
+ */
+export type MaskStyle = 'partial' | 'full' | 'fixed' | 'hash';
+
 export interface RunContext {
     maskChar: string;
     validate: boolean;
+    style?: MaskStyle;
+    /** Secret mixed into hashes, so short values such as phone numbers can't be found by trying them all. */
+    hashSalt?: string;
     /** Called once for every value the detector masks. */
     onMatch?: (type: string) => void;
 }
+
+/** cyrb53: a fast, well-spread 53-bit string hash. Not cryptographic. */
+const hash53 = (text: string): string => {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        h1 = Math.imul(h1 ^ code, 2654435761);
+        h2 = Math.imul(h2 ^ code, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+};
+
+/** Applies the chosen style to a value the detector decided to mask. */
+const styled = (detector: Detector, original: string, masked: string, ctx: RunContext): string => {
+    if (masked === original || !ctx.style || ctx.style === 'partial' || detector.keepStyle) {
+        return masked;
+    }
+    if (ctx.style === 'full') {
+        return original.replace(/[\p{L}\p{N}]/gu, ctx.maskChar);
+    }
+    if (ctx.style === 'fixed') {
+        return ctx.maskChar === 'X' ? '********' : ctx.maskChar.repeat(8);
+    }
+    return `[${detector.name}:${hash53((ctx.hashSalt ?? '') + original)}]`;
+};
 
 /** Runs a detector everywhere in `text`. */
 export const runDetector = (detector: Detector, text: string, ctx: RunContext): string =>
@@ -14,7 +54,7 @@ export const runDetector = (detector: Detector, text: string, ctx: RunContext): 
         if (ctx.validate && detector.validate && !detector.validate(match)) {
             return match;
         }
-        const masked = detector.mask(match, ctx.maskChar, args.slice(1, -2));
+        const masked = styled(detector, match, detector.mask(match, ctx.maskChar, args.slice(1, -2)), ctx);
         if (masked !== match) {
             ctx.onMatch?.(detector.name);
         }
@@ -50,7 +90,7 @@ export const runLabelled = (detector: Detector, text: string, ctx: RunContext): 
         if (ctx.validate && detector.validate && !detector.validate(value)) {
             return args[0];
         }
-        const masked = detector.mask(value, ctx.maskChar, args.slice(2, -2));
+        const masked = styled(detector, value, detector.mask(value, ctx.maskChar, args.slice(2, -2)), ctx);
         if (masked !== value) {
             ctx.onMatch?.(detector.name);
         }
@@ -64,6 +104,10 @@ export interface WalkOptions {
     isSensitiveKey?: (key: string) => boolean;
     /** Replacement for values under a sensitive key. */
     redact?: (value: string | number, path: string) => string;
+    /** Returns true for paths whose whole value must be hidden, like a sensitive key. */
+    isSensitivePath?: (path: string) => boolean;
+    /** Returns true for paths that are left out of the result altogether. */
+    isRemovedPath?: (path: string) => boolean;
 }
 
 const childPath = (path: string, key: string): string => (path ? `${path}.${key}` : key);
@@ -106,7 +150,10 @@ interface VisitState {
 
 const visit = (value: any, key: string | undefined, path: string, sensitive: boolean, state: VisitState): any => {
     const { options } = state;
-    const hidden = sensitive || (key !== undefined && !!options.isSensitiveKey?.(key));
+    const hidden =
+        sensitive ||
+        (key !== undefined && !!options.isSensitiveKey?.(key)) ||
+        (path !== '' && !!options.isSensitivePath?.(path));
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') {
         if (typeof value === 'number' && !Number.isFinite(value)) {
             return null;
@@ -145,26 +192,44 @@ const visit = (value: any, key: string | undefined, path: string, sensitive: boo
     }
     state.ancestors.add(value);
     try {
+        const removed = (itemPath: string) => !!options.isRemovedPath?.(itemPath);
         if (Array.isArray(value)) {
-            return value.map((item, index) => {
-                const masked = visit(item, key, `${path}[${index}]`, hidden, state);
-                return masked === undefined ? null : masked;
+            const result: any[] = [];
+            value.forEach((item, index) => {
+                const itemPath = `${path}[${index}]`;
+                if (!removed(itemPath)) {
+                    const masked = visit(item, key, itemPath, hidden, state);
+                    result.push(masked === undefined ? null : masked);
+                }
             });
+            return result;
         }
         if (value instanceof Set) {
-            return new Set(Array.from(value, (item, index) => visit(item, key, `${path}[${index}]`, hidden, state)));
+            const result = new Set();
+            Array.from(value).forEach((item, index) => {
+                const itemPath = `${path}[${index}]`;
+                if (!removed(itemPath)) {
+                    result.add(visit(item, key, itemPath, hidden, state));
+                }
+            });
+            return result;
         }
         if (value instanceof Map) {
             const result = new Map();
             for (const [mapKey, mapValue] of value) {
                 const name = String(mapKey);
-                result.set(mapKey, visit(mapValue, name, childPath(path, name), hidden, state));
+                if (!removed(childPath(path, name))) {
+                    result.set(mapKey, visit(mapValue, name, childPath(path, name), hidden, state));
+                }
             }
             return result;
         }
         const source = value instanceof Error ? errorToObject(value) : value;
         const result: Record<string, any> = {};
         for (const childKey of Object.keys(source)) {
+            if (removed(childPath(path, childKey))) {
+                continue;
+            }
             const masked = visit(source[childKey], childKey, childPath(path, childKey), hidden, state);
             if (masked !== undefined) {
                 result[childKey] = masked;

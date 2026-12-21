@@ -10,7 +10,7 @@ It exposes simple functions that accept a string, an object or an array and repl
 - Detects Indian (Aadhaar, PAN, GSTIN, UPI, IFSC, voter ID, driving licence, mobile, PIN code), US (SSN, TIN) and EU (IBAN) identifiers, plus emails, international phone numbers, cards (including American Express), IPv4 and IPv6 addresses, JWTs, API keys, private keys and passwords in connection strings
 - Checks card, Aadhaar and IBAN check digits to avoid masking lookalike numbers
 - Works with CommonJS and ES modules, in Node.js and the browser, with TypeScript types and no dependencies
-- Ready-made add-ons for pino, winston, Express and Mongoose
+- Ready-made add-ons for pino, Fastify, winston, Express, NestJS, Axios and Mongoose, and a command that masks log files
 
 This can be used inside various hooks such as Mongoose hooks, Express middlewares, in the frontend before rendering data, or before sending data back to the backend.
 
@@ -59,7 +59,7 @@ mask({
 ### Options
 ```ts
 const mask = createMasker({
-  detectors: ['IN', 'common'],          // country groups and/or detector names; default: all except filePath and timestamp
+  detectors: ['IN', 'common'],          // groups and/or detector names; default: 'default' (everything except opt-in detectors)
   keys: ['customerNote', /^x-api-/i],   // extra fields to hide completely
   defaultKeys: true,                    // keep the built-in sensitive field list (default true)
   maskChar: '*',                        // replaces X in masks (default 'X')
@@ -68,24 +68,33 @@ const mask = createMasker({
   custom: [
     { name: 'orderId', pattern: /ORD-\d+/g, replace: 'ORD-****' },
   ],
+  paths: ['user.cards[*].cvv', '**.securityAnswer'],  // hide these values wherever the path matches
+  remove: ['debug', 'user.internal'],   // leave these out of the result altogether
+  maskStyle: 'partial',                 // 'partial' (default), 'full', 'fixed' or 'hash'
+  hashSalt: process.env.MASK_SALT,      // secret for maskStyle 'hash'
 });
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `detectors` | all except `filePath`, `timestamp` | Detector names, groups `'IN'`, `'US'`, `'EU'`, `'common'`, or `'all'` |
+| `detectors` | `['default']` | Detector names, groups `'IN'`, `'US'`, `'EU'`, `'common'`, `'personal'`, `'default'` (every detector that isn't opt-in) or `'all'` |
 | `keys` | `[]` | Extra field names (strings ignore case, `-` and `_`) or regular expressions (tested against the name as written and without `-` and `_`) |
 | `defaultKeys` | `true` | Include `DEFAULT_SENSITIVE_KEYS` |
 | `maskChar` | `'X'` | Single character used in masks |
 | `validate` | `true` | Skip values that fail their check-digit or range check |
 | `redactWith` | `'********'` | Replacement for values of sensitive fields |
 | `custom` | `[]` | Your own `{ name, pattern, replace }` rules, run after the built-in detectors. Look-arounds and `$1`/`$<name>` replacements work as in `String.prototype.replace` |
+| `paths` | `[]` | Paths whose whole value is hidden: `user.password`, `cards[*].number` (any index), `*.ssn` (any one key), `**.token` (any depth) |
+| `remove` | `[]` | Paths left out of the result, in the same syntax |
+| `maskStyle` | `'partial'` | `'partial'` keeps a few characters (`9833XXXX08`), `'full'` masks every letter and digit (`XXXXXXXXXX`), `'fixed'` hides the length too (`********`), `'hash'` gives `[mobile:3f9c…]`, the same for the same value, so you can match log lines without seeing the value. URL query values, connection-string passwords, bearer tokens and private keys always use their own mask |
+| `hashSalt` | `''` | Secret mixed into hashes. Phone numbers and similar short values can be found by hashing every possibility, so set this when you use `'hash'` |
 
 | Group | Detectors |
 |---|---|
 | `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `ifsc`, `voterId`, `drivingLicenseIN`, `mobile`, `pinCode`, `passport` |
 | `US` | `ssn`, `tin`, `driversLicense`, `healthInsurance` |
 | `EU` | `iban` |
+| `personal` (opt-in) | `personName` (fields such as `name`, `fullName`, `customerName`, and labels such as `full_name:`; `John Doe` → `J*** D**`), `address` (`address`, `street`, `shippingAddress`, …; `12 MG Road` → `XX XX XXXX`). Turn it on with `detectors: ['default', 'personal']` |
 | `common` | `privateKey`, `urlCredentials`, `apiKey`, `email`, `phone`, `creditCard`, `bankAccount`, `ipAddress`, `ipv6`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
 
 ### Report what was masked
@@ -120,6 +129,15 @@ logger.info({ user: { email: 'abc@xyc.com' }, password: 'hunter2' }, 'login for 
 // {"level":30,...,"user":{"email":"XXXXXX@XXX.XX"},"password":"********","msg":"login for 9833XXXX08"}
 ```
 
+### Fastify
+Fastify logs with pino, so the same options work. Its request and response lines are masked too (`url: '/login?token=***'`).
+```ts
+import Fastify from 'fastify';
+import { pinoMaskOptions } from '@kevit/mask';
+
+const app = Fastify({ logger: pinoMaskOptions() });
+```
+
 ### winston
 Masks every field of a log entry except `level`. Put it after `format.splat()` and before the format that writes the line.
 ```ts
@@ -144,6 +162,30 @@ app.use(requestLogger({ log: (entry) => logger.info(entry) }));
 ```
 Options: `log` (default `console.info`), `mask`, `headers: false` and `body: false` to leave those out.
 
+### NestJS
+`MaskingNestLogger` masks every message before passing it on to Nest's own logger. With the Express platform, `requestLogger` works as middleware too.
+```ts
+import { ConsoleLogger } from '@nestjs/common';
+import { MaskingNestLogger, requestLogger } from '@kevit/mask';
+
+const app = await NestFactory.create(AppModule, { logger: new MaskingNestLogger(new ConsoleLogger()) });
+app.use(requestLogger({ log: (entry) => Logger.log(entry, 'HTTP') }));
+```
+
+### Axios
+`axiosMaskInterceptors` logs every outgoing call with its URL, headers and bodies masked, and returns a function that removes the interceptors. Axios errors carry the request's headers, including `Authorization`, so log `maskAxiosError(error)` instead of the error itself.
+```ts
+import axios from 'axios';
+import { axiosMaskInterceptors, maskAxiosError } from '@kevit/mask';
+
+axiosMaskInterceptors(axios, { log: (entry) => logger.info(entry) });
+try {
+  await axios.get(url);
+} catch (error) {
+  logger.error(maskAxiosError(error));
+}
+```
+
 ### Mongoose
 Adds `doc.toMaskedJSON()`. With `toJSON: true` (or `toObject: true`) it also masks that output, after any transform the schema already has, so API responses are masked too.
 ```ts
@@ -152,6 +194,15 @@ import { mongooseMaskPlugin } from '@kevit/mask';
 userSchema.plugin(mongooseMaskPlugin, { toJSON: true });
 JSON.stringify(user); // {"email":"XXXXXX@XXX.XX","password":"********",...}
 ```
+
+## Masking log files from the command line
+The package includes a `mask` command. It reads files or standard input and prints them masked. Lines that are JSON objects or arrays are masked field by field, so `"password"` fields are hidden too; other lines are masked as text.
+```bash
+npx @kevit/mask app.log > app.masked.log
+kubectl logs my-pod | npx @kevit/mask --detectors default,personal
+npx @kevit/mask --style hash --salt "$MASK_SALT" app.log
+```
+Options: `--detectors <list>`, `--style <partial|full|fixed|hash>`, `--salt <secret>` (or `MASK_HASH_SALT`), `--mask-char <c>`, `--legacy` (use `getUpdateLogData`), `--text` (don't parse JSON lines) and `--help`.
 
 ## getUpdateLogData and the individual functions
 `getUpdateLogData` and the `updateMaskedX` functions are kept for existing users and behave as before. They mask every value that matches a format, without check-digit validation or field-name context. `getUpdateLogData` also hides sensitive fields such as `password` and `token`.

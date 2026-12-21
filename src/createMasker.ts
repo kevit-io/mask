@@ -3,12 +3,14 @@ import {
     DEFAULT_REDACTION,
     DEFAULT_SENSITIVE_KEYS,
     keyMatcher,
+    MaskStyle,
     redactLabelledSecrets,
     RunContext,
     runDetector,
     runLabelled,
     walk,
 } from './core/engine';
+import { pathMatcher } from './core/paths';
 
 export interface CustomRule {
     /** Name reported in findings. */
@@ -21,11 +23,24 @@ export interface CustomRule {
 
 export interface MaskerOptions {
     /**
-     * Detectors to run: detector names (`'email'`), country groups (`'IN'`,
-     * `'US'`, `'EU'`, `'common'`) or `'all'`. Defaults to every detector except
-     * the opt-in ones (`filePath`, `timestamp`), which run only when named.
+     * Detectors to run: detector names (`'email'`), groups (`'IN'`, `'US'`,
+     * `'EU'`, `'common'`, `'personal'`), `'default'` or `'all'`. Defaults to
+     * `'default'`: every detector except the opt-in ones (`personName`,
+     * `address`, `filePath`, `timestamp`). Use `['default', 'personal']` to add
+     * names and addresses.
      */
-    detectors?: (DetectorName | GroupName | 'all')[];
+    detectors?: (DetectorName | GroupName | 'default' | 'all')[];
+    /**
+     * Paths whose whole value is hidden, like a sensitive key: `user.password`,
+     * `cards[*].number`, `*.ssn` (one level), `**.token` (any depth).
+     */
+    paths?: string[];
+    /** Paths left out of the result altogether, in the same syntax as `paths`. */
+    remove?: string[];
+    /** How detected values are replaced: 'partial' (default), 'full', 'fixed' or 'hash'. */
+    maskStyle?: MaskStyle;
+    /** Secret mixed into hashes when maskStyle is 'hash'. Set it so short values can't be found by trying them all. */
+    hashSalt?: string;
     /** Extra property names whose whole value is hidden. Strings match whole keys (case, `-` and `_` ignored). */
     keys?: (string | RegExp)[];
     /** Include DEFAULT_SENSITIVE_KEYS (password, token, apiKey, …). Default true. */
@@ -64,17 +79,20 @@ const selectDetectors = (selection: MaskerOptions['detectors']): Detector[] => {
     }
     const known = DETECTORS.map((d) => d.name as string);
     for (const item of selection) {
-        if (item !== 'all' && !isGroup(item) && known.indexOf(item) === -1) {
+        if (item !== 'all' && item !== 'default' && !isGroup(item) && known.indexOf(item) === -1) {
             throw new Error(
-                `@kevit/mask: unknown detector "${item}". Use one of: all, ${GROUP_NAMES.join(', ')}, ${known.join(', ')}`,
+                `@kevit/mask: unknown detector "${item}". Use one of: default, all, ${GROUP_NAMES.join(', ')}, ${known.join(', ')}`,
             );
         }
     }
+    const has = (item: string) => (selection as string[]).indexOf(item) !== -1;
     return DETECTORS.filter(
         (d) =>
-            selection.indexOf('all') !== -1 ||
-            selection.indexOf(d.name) !== -1 ||
-            (!d.optIn && d.groups.some((group) => selection.indexOf(group) !== -1)),
+            has('all') ||
+            has(d.name) ||
+            (has('default') && !d.optIn) ||
+            // Opt-in detectors run when named; the personal group is opt-in as a whole, so naming it is enough.
+            d.groups.some((group) => has(group) && (!d.optIn || group === 'personal')),
     );
 };
 
@@ -130,6 +148,12 @@ export const createMasker = (options: MaskerOptions = {}): Masker => {
     const keys = [...(options.defaultKeys === false ? [] : DEFAULT_SENSITIVE_KEYS), ...(options.keys ?? [])];
     const isSensitiveKey = keys.length ? keyMatcher(keys) : undefined;
     const custom = (options.custom ?? []).map((rule) => ({ ...rule, pattern: toGlobal(rule.pattern) }));
+    const isSensitivePath = options.paths?.length ? pathMatcher(options.paths) : undefined;
+    const isRemovedPath = options.remove?.length ? pathMatcher(options.remove) : undefined;
+    const style = options.maskStyle ?? 'partial';
+    if (['partial', 'full', 'fixed', 'hash'].indexOf(style) === -1) {
+        throw new Error(`@kevit/mask: unknown maskStyle "${style}". Use partial, full, fixed or hash`);
+    }
 
     const run = (data: any, report?: Map<string, Finding>) => {
         const record = (type: string, path: string) => {
@@ -147,12 +171,14 @@ export const createMasker = (options: MaskerOptions = {}): Masker => {
 
         return walk(data, {
             isSensitiveKey,
+            isSensitivePath,
+            isRemovedPath,
             redact: (_value, path) => {
                 record('key', path);
                 return redactWith;
             },
             maskString: (value, key, path) => {
-                const ctx: RunContext = { maskChar, validate, onMatch: (type) => record(type, path) };
+                const ctx: RunContext = { maskChar, validate, style, hashSalt: options.hashSalt, onMatch: (type) => record(type, path) };
                 let text = isSensitiveKey
                     ? redactLabelledSecrets(value, isSensitiveKey, redactWith, () => record('key', path))
                     : value;

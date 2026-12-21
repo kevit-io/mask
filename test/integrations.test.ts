@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { createMasker, getUpdateLogData, maskRequest, mongooseMaskPlugin, pinoMaskOptions, requestLogger, winstonMaskFormat } from '../src';
+import {
+    axiosMaskInterceptors,
+    createMasker,
+    getUpdateLogData,
+    maskAxiosError,
+    MaskingNestLogger,
+    maskRequest,
+    mongooseMaskPlugin,
+    pinoMaskOptions,
+    requestLogger,
+    winstonMaskFormat,
+} from '../src';
 
 describe('pinoMaskOptions', () => {
     it('masks the logged object and keeps Errors as Errors', () => {
@@ -135,5 +146,96 @@ describe('mongooseMaskPlugin', () => {
         expect(schema.settings.toJSON.virtuals).toBe(true);
         expect(schema.settings.toJSON.transform({}, { email: 'abc@xyc.com', __v: 0 }, {})).toEqual({ email: 'XXXXXX@XXX.XX' });
         expect(schema.settings.toObject).toBe(undefined);
+    });
+});
+
+describe('pinoMaskOptions with request objects (Fastify, pino-http)', () => {
+    class FakeRequest {
+        method = 'POST';
+        url = '/login?token=abc';
+        headers = { host: 'api.example.com' };
+        ip = '10.1.2.3';
+    }
+
+    it('leaves live req/res objects for the serializers, which mask what they write', () => {
+        const { formatters, serializers } = pinoMaskOptions();
+        const req = new FakeRequest();
+        const logged = formatters.log({ req, user: { email: 'abc@xyc.com' } });
+        expect(logged.req).toBe(req);
+        expect(logged.user).toEqual({ email: 'XXXXXX@XXX.XX' });
+        expect(serializers.req(req)).toEqual({ method: 'POST', url: '/login?token=***', host: 'api.example.com', remoteAddress: '10.***.***.3' });
+        expect(serializers.res({ statusCode: 201 })).toEqual({ statusCode: 201 });
+    });
+
+    it('still masks plain objects logged under req', () => {
+        expect(pinoMaskOptions().formatters.log({ req: { email: 'abc@xyc.com' } })).toEqual({ req: { email: 'XXXXXX@XXX.XX' } });
+    });
+});
+
+describe('axios', () => {
+    const fakeAxios = () => {
+        const handlers: Record<string, any[]> = { request: [], response: [] };
+        const ejected: number[] = [];
+        const manager = (name: string) => ({
+            use: (...fns: any[]) => handlers[name].push(fns) - 1,
+            eject: (id: number) => ejected.push(id),
+        });
+        return { handlers, ejected, instance: { interceptors: { request: manager('request'), response: manager('response') } } };
+    };
+
+    it('logs masked requests, responses and errors, and can be removed', async () => {
+        const { handlers, ejected, instance } = fakeAxios();
+        const entries: any[] = [];
+        const stop = axiosMaskInterceptors(instance, { log: (entry) => entries.push(entry) });
+        const config = { method: 'post', url: '/users?apiKey=k1', headers: { Authorization: 'Bearer abcdefghijkl' }, data: { password: 'p' } };
+        expect(handlers.request[0][0](config)).toBe(config);
+        const response = { config, status: 200, data: { email: 'abc@xyc.com' } };
+        expect(handlers.response[0][0](response)).toBe(response);
+        const error = { message: 'Request failed', code: 'ERR_BAD_REQUEST', config, response: { status: 401, data: { token: 't' } } };
+        let rejected: any;
+        await handlers.response[0][1](error).catch((e: any) => {
+            rejected = e;
+        });
+        expect(rejected).toBe(error);
+        expect(entries[0]).toEqual({
+            type: 'request',
+            method: 'POST',
+            url: '/users?apiKey=***',
+            headers: { Authorization: '********' },
+            body: { password: '********' },
+        });
+        expect(entries[1].body).toEqual({ email: 'XXXXXX@XXX.XX' });
+        expect(entries[1].status).toBe(200);
+        expect(entries[2].type).toBe('error');
+        expect(entries[2].requestHeaders).toEqual({ Authorization: '********' });
+        expect(entries[2].responseData).toEqual({ token: '********' });
+        stop();
+        expect(ejected).toEqual([0, 0]);
+    });
+
+    it('masks an axios error for logging', () => {
+        expect(
+            maskAxiosError({ message: 'Request failed', config: { method: 'get', url: '/me?token=x', headers: { authorization: 'Bearer abcdefghijkl' } } }),
+        ).toEqual({ message: 'Request failed', method: 'GET', url: '/me?token=***', requestHeaders: { authorization: '********' } });
+    });
+});
+
+describe('MaskingNestLogger', () => {
+    it('masks the message and extra arguments, then passes them on', () => {
+        const calls: any[] = [];
+        const inner = {
+            log: (...args: any[]) => calls.push(['log', ...args]),
+            error: (...args: any[]) => calls.push(['error', ...args]),
+            warn: (...args: any[]) => calls.push(['warn', ...args]),
+        };
+        const logger = new MaskingNestLogger(inner);
+        logger.log('login for abc@xyc.com', 'AuthService');
+        logger.error({ password: 'p' }, 'trace 9833316908');
+        logger.debug('falls back to log for abc@xyc.com');
+        expect(calls).toEqual([
+            ['log', 'login for XXXXXX@XXX.XX', 'AuthService'],
+            ['error', { password: '********' }, 'trace 9833XXXX08'],
+            ['log', 'falls back to log for XXXXXX@XXX.XX'],
+        ]);
     });
 });
