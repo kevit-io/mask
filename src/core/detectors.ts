@@ -6,9 +6,12 @@ export type DetectorName =
     | 'gstin'
     | 'aadhaar'
     | 'mobile'
+    | 'phone'
     | 'email'
     | 'upi'
     | 'pan'
+    | 'drivingLicenseIN'
+    | 'voterId'
     | 'dob'
     | 'pinCode'
     | 'passport'
@@ -17,6 +20,7 @@ export type DetectorName =
     | 'creditCard'
     | 'driversLicense'
     | 'bankAccount'
+    | 'ifsc'
     | 'iban'
     | 'tin'
     | 'healthInsurance'
@@ -59,6 +63,16 @@ const keepEnds = (value: string, start: number, end: number, maskChar: string): 
 
 const withChar = (template: string, maskChar: string): string => template.replace(/X/g, maskChar);
 
+/** Masks the digits of `value` from index `start`, keeping the last `keep` digits and every separator. */
+const maskDigits = (value: string, start: number, keep: number, maskChar: string): string => {
+    const total = (value.slice(start).match(/\d/g) ?? []).length;
+    let seen = 0;
+    return (
+        value.slice(0, start) +
+        value.slice(start).replace(/\d/g, (digit) => (++seen > total - keep ? digit : maskChar))
+    );
+};
+
 /**
  * All detectors, in the order createMasker runs them. More specific formats come
  * first so that broader patterns don't claim them.
@@ -97,8 +111,16 @@ export const DETECTORS: Detector[] = [
         // 9833316908 -> 9833XXXX08, +919833316908 -> +919833XXXX08, 09833316908 -> 09833XXXX08
         name: 'mobile',
         groups: ['IN'],
-        pattern: /(?<!\w)(\+?91[\s-]?|0)?([6-9]\d{9})\b/g,
+        // Not inside codes such as INV-9876543210 or ORDER_9876543210.
+        pattern: /(?<![\w-])(\+?91[\s-]?|0)?([6-9]\d{9})\b/g,
         mask: (_m, c, [prefix, number]) => (prefix ?? '') + keepEnds(number, 4, 2, c),
+    },
+    {
+        // +44 20 7946 0958 -> +44 XX XXXX XX58 (international numbers; +91 numbers use the mobile rule)
+        name: 'phone',
+        groups: ['common'],
+        pattern: /(?<![\w+])\+(?!91)([1-9]\d{0,2})((?:[\s.-]?\(?\d\)?){7,12})(?![\d])/g,
+        mask: (m, c, [code]) => maskDigits(m, code.length + 1, 2, c),
     },
     {
         // abc@xyc.com -> XXXXXX@XXX.XX
@@ -124,6 +146,21 @@ export const DETECTORS: Detector[] = [
         groups: ['IN'],
         pattern: /\b[A-Z]{3}[ABCFGHLJPT][A-Z]\d{4}[A-Z]\b/gi,
         mask: (m, c) => keepEnds(m, 1, 1, c),
+    },
+    {
+        // MH12 20110012345 -> MH12 XXXXXXXX345 (state, RTO code, year of issue, 7 digits)
+        name: 'drivingLicenseIN',
+        groups: ['IN'],
+        pattern: /\b[A-Z]{2}[- ]?\d{2}[- ]?(?:19|20)\d{2}[- ]?\d{7}\b/g,
+        mask: (m, c) => maskDigits(m, m.search(/\d/) + 2, 3, c),
+    },
+    {
+        // ABC1234567 -> AXXXXXX567 (voter ID / EPIC number; only on matching fields and labels)
+        name: 'voterId',
+        groups: ['IN'],
+        pattern: /\b[A-Z]{3}\d{7}\b/g,
+        mask: (m, c) => keepEnds(m, 1, 3, c),
+        context: { key: /voter|epic/i, label: 'voter_?id|voter|epic_?no|epic' },
     },
     {
         // 01/01/1990 -> XX/XX/XXXX (not the date part of an ISO timestamp)
@@ -181,6 +218,13 @@ export const DETECTORS: Detector[] = [
         pattern: /\b[A-Z]\d{7}\b/g,
         mask: (m, c) => keepEnds(m, 1, 0, c),
         context: { key: /licen[cs]e|driving|^dl(_?no)?$/i, label: 'licen[cs]e|driving_?licen[cs]e|dl_?no' },
+    },
+    {
+        // SBIN0001234 -> SBIN0XXXXXX (bank code kept, branch code masked)
+        name: 'ifsc',
+        groups: ['IN'],
+        pattern: /\b[A-Z]{4}0[A-Z0-9]{6}\b/g,
+        mask: (m, c) => keepEnds(m, 5, 0, c),
     },
     {
         // 1234567890123456 -> 123XXXXXXXXX3456

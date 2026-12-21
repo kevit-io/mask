@@ -360,6 +360,57 @@ describe('mobile numbers with a country or trunk prefix', () => {
     });
 });
 
+describe('detection accuracy', () => {
+    const mask = createMasker();
+
+    it('does not mask 10-digit numbers inside codes as mobile numbers', () => {
+        expect(mask('invoice INV-9876543210, ORDER_9876543210, SKU9876543210')).toBe(
+            'invoice INV-9876543210, ORDER_9876543210, SKU9876543210',
+        );
+        expect(mask('call 9833316908 or +91-9833316908')).toBe('call 9833XXXX08 or +91-9833XXXX08');
+    });
+
+    it('masks international phone numbers, keeping the country code and last 2 digits', () => {
+        expect(mask('UK +44 20 7946 0958, US +1 (415) 555-2671, DE +49 30 901820')).toBe(
+            'UK +44 XX XXXX XX58, US +1 (XXX) XXX-XX71, DE +49 XX XXXX20',
+        );
+        expect(mask('version 1.2.3, temp +20 C, +12345')).toBe('version 1.2.3, temp +20 C, +12345');
+    });
+
+    it('masks IFSC codes, keeping the bank code', () => {
+        expect(mask('IFSC SBIN0001234 and HDFC0ABCD12')).toBe('IFSC SBIN0XXXXXX and HDFC0XXXXXX');
+    });
+
+    it('masks Indian driving licence numbers, keeping the state and RTO code', () => {
+        expect(mask('DL MH12 20110012345, MH-12-2011-0012345, DL0420110149646')).toBe(
+            'DL MH12 XXXXXXXX345, MH-12-XXXX-XXXX345, DL04XXXXXXXX646',
+        );
+    });
+
+    it('masks voter IDs only on matching fields and labels', () => {
+        expect(mask({ voterId: 'ABC1234567', epic_no: 'XYZ7654321', code: 'INV1234567' })).toEqual({
+            voterId: 'AXXXXXX567',
+            epic_no: 'XXXXXXX321',
+            code: 'INV1234567',
+        });
+        expect(mask('voter_id: ABC1234567, ref ABC1234567')).toBe('voter_id: AXXXXXX567, ref ABC1234567');
+    });
+
+    it('puts the new detectors in the right groups', () => {
+        const indian = createMasker({ detectors: ['IN'] });
+        expect(indian('SBIN0001234 +44 20 7946 0958')).toBe('SBIN0XXXXXX +44 20 7946 0958');
+        const common = createMasker({ detectors: ['common'] });
+        expect(common('SBIN0001234 +44 20 7946 0958')).toBe('SBIN0001234 +44 XX XXXX XX58');
+    });
+
+    it('reports the new detectors', () => {
+        expect(mask.withReport('+44 20 7946 0958 SBIN0001234').findings).toEqual([
+            { type: 'phone', path: '', count: 1 },
+            { type: 'ifsc', path: '', count: 1 },
+        ]);
+    });
+});
+
 describe('custom rules with look-arounds', () => {
     it('masks and reports a match that relies on a look-behind', () => {
         const mask = createMasker({ custom: [{ name: 'acct', pattern: /(?<=ACCT-)\d+/g, replace: '****' }] });
