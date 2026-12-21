@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
+
+## 2.0.0 (2026-12-21)
+
+### Breaking changes
+- `getUpdateLogData` now replaces the values of sensitive fields (`password`, `secret`, `accessToken`, `apiKey`, `authorization`, `cookie`, `session`, `otp`, `pin`, `cvv`, `credentials`, and header names such as `x-api-key` and `set-cookie`) with `********`. Values after those labels inside text, such as `password=hunter2` or `{"token":"abc"}`, are hidden too. In 1.x they were left in plain text.
+- The package now has an `exports` map, so only `@kevit/mask` itself can be imported. Deep imports such as `@kevit/mask/lib/helper/mask.helper` no longer resolve.
+- The package is published as both CommonJS (`lib/index.js`) and ES modules (`lib/index.mjs`).
+
+See "Upgrading from 1.x to 2.0.0" in the README.
+
+### Added
+- `createMasker(options)`: a reusable masker with `detectors` (names or the country groups `IN`, `US`, `EU`, `common`), `keys`, `defaultKeys`, `maskChar`, `validate`, `redactWith` and `custom` rules.
+- Field-name context: PIN codes, bank accounts, passports, driver's licences, dates of birth, TINs, health insurance numbers, employee IDs and usernames are only masked in matching fields or after matching labels, so order IDs, prices and timestamps stay readable.
+- Check-digit validation in `createMasker`: Luhn for cards, Verhoeff for Aadhaar, mod-97 for IBANs, plus range checks for IPv4 and SSN. The validators are exported (`isValidCardNumber`, `isValidAadhaar`, `isValidIBAN`, `isValidIPv4`, `isValidSSN`).
+- New detectors: bearer tokens, JWTs, UPI IDs and GSTINs.
+- `masker.withReport(data)` returns the masked data and a list of what was masked and where.
+- `DEFAULT_SENSITIVE_KEYS` and TypeScript types for the options are exported.
+
+### Fixed
+- Mobile numbers written with `+91`, `91` or `0` in front are masked.
+- Custom rules with look-arounds mask correctly, and a rule is reported only when it changed the text.
+- The email pattern no longer slows down on long unbroken strings (50,000 characters: about 400 ms before, 3 ms now).
+
+### Development
+- Built with tsup and type-checked with TypeScript 5. Building and testing need Node.js 22.18 or later; the published package has no dependencies.
+
+## 1.1.1 (2026-12-18)
+- Upgraded Vitest to 5 to clear the security advisories reported by `npm audit` (development dependency only).
+- CI runs on Node.js 22 and 24.
+- Fixed the `repository.url` warning shown by `npm publish`.
+
+## 1.1.0 (2026-12-18)
+- Objects and arrays are walked and only their values are masked. Keys are never changed, and the output is no longer broken JSON.
+- All 24 maskers are exported from the package root, plus the `updateMaskedMacAddress` alias.
+- Corrected the output of the passport, PIN code, credit card and IBAN maskers. Dates of birth no longer match ISO timestamps, and social handles no longer match email addresses.
+- `getUpdateLogData` masks usernames only in `username`, `user_name` and `login` fields and labels.
+- Numbers, booleans, `null` and `undefined` are returned unchanged by every masker.
+- Large logs are masked much faster (450 KB: about 1.7 s before, 30 ms now).
+- Added tests and CI.
+
+## 1.0.5 (2025-05-09)
+- Added maskers for IP addresses, URL query parameters, MAC addresses, geo-coordinates, usernames, social media handles, file paths, timestamps and custom patterns.
+
+## 1.0.4 (2024-10-28)
+- Added maskers for SSNs, credit cards, driver's licences, bank accounts, IBANs, TINs, health insurance numbers and employee IDs.
+
+## 1.0.1 to 1.0.3 (2023-03-22 to 2023-04-04)
+- Added functions to mask each kind of data on its own, updated mobile number masking and expanded the README.
+
+## 1.0.0 (2023-02-22)
+- First release: masking of Aadhaar, PAN, mobile numbers, emails, dates of birth, passport numbers and PIN codes.

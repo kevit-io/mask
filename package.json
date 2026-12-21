@@ -56,7 +56,7 @@
     "express",
     "typescript"
   ],
-  "license": "GPL-3",
+  "license": "GPL-3.0-only",
   "devDependencies": {
     "tsup": "^9.0.0",
     "typescript": "^5.9.3",
