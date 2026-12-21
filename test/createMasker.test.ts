@@ -173,7 +173,8 @@ describe('createMasker: new detectors', () => {
     const mask = createMasker();
 
     it('masks bearer tokens and JWTs in text', () => {
-        expect(mask(`Authorization: Bearer ${JWT}`)).toBe('Authorization: Bearer XXXXXXXX');
+        expect(mask(`Authorization: Bearer ${JWT}`)).toBe('Authorization: Bearer ********');
+        expect(mask(`header Bearer ${JWT}`)).toBe('header Bearer XXXXXXXX');
         expect(mask(`token in body ${JWT} end`)).toBe('token in body XXXXX.XXXXX.XXXXX end');
     });
 
@@ -269,6 +270,112 @@ describe('getUpdateLogData: sensitive keys', () => {
             nested: { apiKey: '********' },
             email: 'XXXXXX@XXX.XX',
         });
+    });
+});
+
+describe('sensitive keys: header names', () => {
+    it('hides header-style keys written with hyphens', () => {
+        expect(
+            createMasker()({
+                'x-api-key': 'k1',
+                'api-key': 'k2',
+                'set-cookie': 'a=1',
+                'session-id': 's',
+                'proxy-authorization': 'Basic abc',
+                'x-auth-token': 't',
+                'user-agent': 'curl/8',
+            }),
+        ).toEqual({
+            'x-api-key': '********',
+            'api-key': '********',
+            'set-cookie': '********',
+            'session-id': '********',
+            'proxy-authorization': '********',
+            'x-auth-token': '********',
+            'user-agent': 'curl/8',
+        });
+        expect(getUpdateLogData({ 'x-api-key': 'k1', 'Set-Cookie': 'a=1' })).toEqual({
+            'x-api-key': '********',
+            'Set-Cookie': '********',
+        });
+    });
+
+    it('hides token fields but not token counts', () => {
+        expect(
+            createMasker()({ accessToken: 'a', refresh_token: 'r', csrfToken: 'c', max_tokens: 500, token_count: 3, tokens_used: 9 }),
+        ).toEqual({ accessToken: '********', refresh_token: '********', csrfToken: '********', max_tokens: 500, token_count: 3, tokens_used: 9 });
+    });
+
+    it('tests custom regexes against the key with and without - and _', () => {
+        expect(createMasker({ keys: [/^tracking_?id$/i] })({ 'tracking-id': 'x', trackingId: 'y' })).toEqual({
+            'tracking-id': '********',
+            trackingId: '********',
+        });
+    });
+});
+
+describe('secrets inside text', () => {
+    const mask = createMasker();
+
+    it('hides values after sensitive labels in log lines', () => {
+        expect(mask('login failed for x password=hunter2 retry=1')).toBe('login failed for x password=******** retry=1');
+        expect(mask('apiKey: sk_live_51HxYz, otp=123456')).toBe('apiKey: ********, otp=********');
+        expect(mask('Authorization: Basic dXNlcjpwYXNz')).toBe('Authorization: Basic ********');
+    });
+
+    it('hides values in stringified JSON and keeps it valid', () => {
+        const json = JSON.stringify({ user: 'x', password: 'hunter2', token: 'abc', pin: 1234, meta: { ok: true } });
+        const masked = mask(json);
+        expect(JSON.parse(masked)).toEqual({ user: 'x', password: '********', token: '********', pin: '********', meta: { ok: true } });
+        expect(getUpdateLogData({ body: '{"apiKey":"k","n":1}' })).toEqual({ body: '{"apiKey":"********","n":1}' });
+    });
+
+    it('leaves URL query parameters to the url detector and other labels alone', () => {
+        expect(mask('GET /page?token=abc123&a=1')).toBe('GET /page?token=***&a=***');
+        expect(mask('pincode: 360001, max_tokens=500, status: ok')).toBe('pincode: 3XXXX1, max_tokens=500, status: ok');
+    });
+
+    it('reports secrets found in text', () => {
+        expect(mask.withReport({ log: 'password=hunter2' }).findings).toEqual([{ type: 'key', path: 'log', count: 1 }]);
+    });
+
+    it('stays fast on long input', () => {
+        const long = 'password=x '.repeat(5000) + 'a'.repeat(50_000);
+        const start = Date.now();
+        mask(long);
+        expect(Date.now() - start).toBeLessThan(500);
+    });
+});
+
+describe('mobile numbers with a country or trunk prefix', () => {
+    it('masks +91, 91 and 0 prefixed numbers', () => {
+        expect(createMasker()('+919833316908 | 919833316908 | 09833316908 | +91 9833316908 | +91-9833316908')).toBe(
+            '+919833XXXX08 | 919833XXXX08 | 09833XXXX08 | +91 9833XXXX08 | +91-9833XXXX08',
+        );
+        expect(createMasker({ detectors: ['IN'] })({ phone: 919833316908 })).toEqual({ phone: '919833XXXX08' });
+    });
+
+    it('still masks valid Aadhaar numbers as Aadhaar', () => {
+        expect(createMasker()(VALID_AADHAAR)).toBe('XXXXXXXX2346');
+    });
+});
+
+describe('custom rules with look-arounds', () => {
+    it('masks and reports a match that relies on a look-behind', () => {
+        const mask = createMasker({ custom: [{ name: 'acct', pattern: /(?<=ACCT-)\d+/g, replace: '****' }] });
+        expect(mask.withReport('ACCT-12345')).toEqual({ result: 'ACCT-****', findings: [{ type: 'acct', path: '', count: 1 }] });
+    });
+
+    it('expands $ patterns in string replacements', () => {
+        const mask = createMasker({
+            custom: [{ name: 'ref', pattern: /(?<prefix>REF)-(\d{2})\d+/g, replace: '$<prefix>-$2*** ($$)' }],
+        });
+        expect(mask('REF-1234567')).toBe('REF-12*** ($)');
+    });
+
+    it('does not report a rule whose replacement changes nothing', () => {
+        const mask = createMasker({ custom: [{ name: 'same', pattern: /abc/g, replace: '$&' }] });
+        expect(mask.withReport('abc').findings).toEqual([]);
     });
 });
 

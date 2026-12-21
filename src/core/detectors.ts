@@ -94,11 +94,11 @@ export const DETECTORS: Detector[] = [
         validate: isValidAadhaar,
     },
     {
-        // 9833316908 -> 9833XXXX08
+        // 9833316908 -> 9833XXXX08, +919833316908 -> +919833XXXX08, 09833316908 -> 09833XXXX08
         name: 'mobile',
         groups: ['IN'],
-        pattern: /\b[6-9]\d{9}\b/g,
-        mask: (m, c) => keepEnds(m, 4, 2, c),
+        pattern: /(?<!\w)(\+?91[\s-]?|0)?([6-9]\d{9})\b/g,
+        mask: (_m, c, [prefix, number]) => (prefix ?? '') + keepEnds(number, 4, 2, c),
     },
     {
         // abc@xyc.com -> XXXXXX@XXX.XX

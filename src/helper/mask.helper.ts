@@ -18,6 +18,7 @@ import {
     DEFAULT_REDACTION,
     DEFAULT_SENSITIVE_KEYS,
     keyMatcher,
+    redactLabelledSecrets,
     RunContext,
     runDetector,
     runLabelled,
@@ -67,7 +68,7 @@ const maskAll = (value: string, key: string | undefined): string =>
         // Usernames have no format of their own: only mask username/login fields and labels.
         const labelled = runLabelled(D.username, text, LEGACY);
         return key && D.username.context!.key.test(key) ? runDetector(D.username, labelled, LEGACY) : labelled;
-    }, value);
+    }, redactLabelledSecrets(value, isSensitiveKey, DEFAULT_REDACTION));
 
 /** Masks Social Security Numbers (XXX-XX-XXXX). */
 export const updateMaskedSSN = maskWith('ssn');

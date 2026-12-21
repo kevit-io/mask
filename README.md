@@ -48,7 +48,8 @@ mask({
 ```
 
 ### What createMasker does differently
-- **Sensitive fields are always hidden.** Values of fields such as `password`, `secret`, `token`, `apiKey`, `authorization`, `cookie`, `session`, `otp`, `pin`, `cvv` and `credentials` are replaced with `********`, whatever they contain, including everything nested inside them. See `DEFAULT_SENSITIVE_KEYS`.
+- **Sensitive fields are always hidden.** Values of fields such as `password`, `secret`, `accessToken`, `apiKey`, `authorization`, `cookie`, `session`, `otp`, `pin`, `cvv` and `credentials` are replaced with `********`, whatever they contain, including everything nested inside them. Header-style names such as `x-api-key`, `set-cookie` and `session-id` count too, while counters such as `max_tokens` are left alone. See `DEFAULT_SENSITIVE_KEYS`.
+- **Secrets inside text are hidden.** In a log line or a stringified JSON body, the value after a sensitive label is replaced: `password=hunter2` becomes `password=********`, `{"token":"abc"}` becomes `{"token":"********"}` (JSON stays valid) and `Authorization: Bearer abc…` becomes `Authorization: Bearer ********`.
 - **Generic formats need context.** Any 6-digit number looks like a PIN code, and any 9–18 digits look like a bank account. These detectors (PIN code, bank account, passport, driver's licence, date of birth, TIN, health insurance, employee ID, username) only run on fields with a matching name (`pincode`, `accountNumber`, `passportNo`, `dob`, …) or on text after a matching label (`pincode: 360001`). Order IDs, prices and timestamps stay readable.
 - **Check digits are validated.** Card numbers (Luhn), Aadhaar numbers (Verhoeff), IBANs (mod-97), IPv4 addresses and SSNs are only masked when they are valid, so `1234 5678 9012 3456` is left alone.
 - **More secrets are detected:** bearer tokens, JWTs, UPI IDs and GSTINs.
@@ -71,12 +72,12 @@ const mask = createMasker({
 | Option | Default | Description |
 |---|---|---|
 | `detectors` | all except `filePath`, `timestamp` | Detector names, groups `'IN'`, `'US'`, `'EU'`, `'common'`, or `'all'` |
-| `keys` | `[]` | Extra field names (strings ignore case, `-` and `_`) or regular expressions |
+| `keys` | `[]` | Extra field names (strings ignore case, `-` and `_`) or regular expressions (tested against the name as written and without `-` and `_`) |
 | `defaultKeys` | `true` | Include `DEFAULT_SENSITIVE_KEYS` |
 | `maskChar` | `'X'` | Single character used in masks |
 | `validate` | `true` | Skip values that fail their check-digit or range check |
 | `redactWith` | `'********'` | Replacement for values of sensitive fields |
-| `custom` | `[]` | Your own `{ name, pattern, replace }` rules, run after the built-in detectors |
+| `custom` | `[]` | Your own `{ name, pattern, replace }` rules, run after the built-in detectors. Look-arounds and `$1`/`$<name>` replacements work as in `String.prototype.replace` |
 
 | Group | Detectors |
 |---|---|
@@ -227,7 +228,7 @@ updateMaskedCustom('order ORD-12345', /ORD-\d+/g, 'ORD-*****'); // 'order ORD-**
 | updateMaskedAdharaCardNumber | 12-digit Aadhaar numbers | `123456789012` → `XXXXXXXX9012` |
 | updateMaskedDob | Dates of birth (DD/MM/YYYY, YYYY-MM-DD, …) | `01/01/1990` → `XX/XX/XXXX` |
 | updateMaskedEmailId | Email addresses | `abc@xyc.com` → `XXXXXX@XXX.XX` |
-| updateMaskedMobileNumber | 10-digit mobile numbers starting with 6–9 | `9833316908` → `9833XXXX08` |
+| updateMaskedMobileNumber | 10-digit mobile numbers starting with 6–9, with or without `+91`, `91` or `0` in front | `9833316908` → `9833XXXX08` |
 | updateMaskedPanCard | PAN card numbers | `ABBPG6789L` → `AXXXXXXXXL` |
 | updateMaskedPassportNumber | Passport numbers (one letter, 7 digits) | `A2190457` → `A2XXXX57` |
 | updateMaskedPinCode | 6-digit PIN codes | `360001` → `3XXXX1` |
@@ -251,7 +252,7 @@ updateMaskedCustom('order ORD-12345', /ORD-\d+/g, 'ORD-*****'); // 'order ORD-**
 | getUpdateLogData | All of the above except usernames in free text and custom patterns | |
 
 ### How getUpdateLogData decides
-- Values of sensitive fields (`password`, `token`, `apiKey`, `otp`, … see `DEFAULT_SENSITIVE_KEYS`) are replaced with `********`.
+- Values of sensitive fields (`password`, `accessToken`, `apiKey`, `otp`, … see `DEFAULT_SENSITIVE_KEYS`) are replaced with `********`, and so are values after those labels inside text, such as `password=hunter2`.
 - Other masking is based on the shape of a value, not on the field name. A 12-digit number is masked as an Aadhaar number wherever it appears.
 - Usernames are the exception: only values of `username`, `user_name` and `login` fields, and text such as `username: johndoe`, are masked as usernames. Other words are left alone.
 - Some formats are identical, so the first matching rule wins. A driver's licence such as `A1234567` has the same format as a passport number and is masked as `A1XXXX67`. A 16-digit bank account number looks like a card number and is masked as `1234XXXXXXXX3456`. To mask these exactly, use `createMasker`, which uses field names to tell them apart, or call the individual function on the field.

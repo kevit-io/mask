@@ -1,5 +1,14 @@
 import { Detector, DetectorName, DETECTORS, GROUP_NAMES, GroupName } from './core/detectors';
-import { DEFAULT_REDACTION, DEFAULT_SENSITIVE_KEYS, keyMatcher, RunContext, runDetector, runLabelled, walk } from './core/engine';
+import {
+    DEFAULT_REDACTION,
+    DEFAULT_SENSITIVE_KEYS,
+    keyMatcher,
+    redactLabelledSecrets,
+    RunContext,
+    runDetector,
+    runLabelled,
+    walk,
+} from './core/engine';
 
 export interface CustomRule {
     /** Name reported in findings. */
@@ -73,6 +82,37 @@ const toGlobal = (pattern: RegExp): RegExp =>
     pattern.flags.indexOf('g') === -1 ? new RegExp(pattern.source, pattern.flags + 'g') : pattern;
 
 /**
+ * Splits the arguments of a String.prototype.replace callback into the match,
+ * its capture groups, the offset, the whole string and the named groups.
+ */
+const replaceArgs = (args: any[]) => {
+    const named = typeof args[args.length - 1] === 'object' ? (args[args.length - 1] as Record<string, string>) : undefined;
+    const end = named ? args.length - 1 : args.length;
+    return {
+        match: args[0] as string,
+        captures: args.slice(1, end - 2) as (string | undefined)[],
+        offset: args[end - 2] as number,
+        input: args[end - 1] as string,
+        named,
+    };
+};
+
+/** Expands `$1`, `$<name>`, `$&`, `` $` ``, `$'` and `$$` in a replacement string, as String.prototype.replace does. */
+const expandReplacement = (replacement: string, { match, captures, offset, input, named }: ReturnType<typeof replaceArgs>) =>
+    replacement.replace(/\$(\$|&|`|'|<([^>]*)>|\d{1,2})/g, (token: string, code: string, name?: string) => {
+        if (code === '$') return '$';
+        if (code === '&') return match;
+        if (code === '`') return input.slice(0, offset);
+        if (code === "'") return input.slice(offset + match.length);
+        if (name !== undefined) return named ? named[name] ?? '' : token;
+        const two = Number(code);
+        if (code.length === 2 && two >= 1 && two <= captures.length) return captures[two - 1] ?? '';
+        const one = Number(code[0]);
+        if (one >= 1 && one <= captures.length) return (captures[one - 1] ?? '') + code.slice(1);
+        return token;
+    });
+
+/**
  * Creates a reusable masker with its own settings.
  *
  * @example
@@ -113,7 +153,9 @@ export const createMasker = (options: MaskerOptions = {}): Masker => {
             },
             maskString: (value, key, path) => {
                 const ctx: RunContext = { maskChar, validate, onMatch: (type) => record(type, path) };
-                let text = value;
+                let text = isSensitiveKey
+                    ? redactLabelledSecrets(value, isSensitiveKey, redactWith, () => record('key', path))
+                    : value;
                 for (const detector of detectors) {
                     if (!detector.context) {
                         text = runDetector(detector, text, ctx);
@@ -125,10 +167,15 @@ export const createMasker = (options: MaskerOptions = {}): Masker => {
                 }
                 for (const rule of custom) {
                     text = text.replace(rule.pattern, (...args: any[]) => {
-                        record(rule.name, path);
-                        return typeof rule.replace === 'function'
-                            ? rule.replace(args[0], ...args.slice(1, -2))
-                            : args[0].replace(new RegExp(rule.pattern.source, rule.pattern.flags.replace('g', '')), rule.replace);
+                        const parts = replaceArgs(args);
+                        const replaced =
+                            typeof rule.replace === 'function'
+                                ? rule.replace(parts.match, ...parts.captures.map((group) => group ?? ''))
+                                : expandReplacement(rule.replace, parts);
+                        if (replaced !== parts.match) {
+                            record(rule.name, path);
+                        }
+                        return replaced;
                     });
                 }
                 return text;
