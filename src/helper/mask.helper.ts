@@ -33,6 +33,9 @@ const maskWith = (name: DetectorName) => (data: any) =>
 
 /** Order used by getUpdateLogData. More specific patterns run before broader ones. */
 const DEFAULT_PIPELINE: DetectorName[] = [
+    'privateKey',
+    'urlCredentials',
+    'apiKey',
     'aadhaar',
     'mobile',
     'email',
@@ -41,6 +44,7 @@ const DEFAULT_PIPELINE: DetectorName[] = [
     'pinCode',
     'passport',
     'ipAddress',
+    'ipv6',
     'ssn',
     'creditCard',
     'driversLicense',

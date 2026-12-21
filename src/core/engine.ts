@@ -35,8 +35,8 @@ const labelledPattern = (detector: Detector): RegExp => {
     let pattern = labelledPatterns.get(detector);
     if (!pattern && detector.context) {
         const label = caseInsensitive(detector.context.label);
-        const flags = detector.pattern.flags;
-        pattern = new RegExp(`((?:${label})[\\w-]*["']?\\s*[:=]\\s*["']?)(?:${detector.pattern.source})`, flags);
+        const source = detector.contextPattern ?? detector.pattern;
+        pattern = new RegExp(`((?:${label})[\\w-]*["']?\\s*[:=]\\s*["']?)(?:${source.source})`, source.flags);
         labelledPatterns.set(detector, pattern);
     }
     return pattern as RegExp;
@@ -68,11 +68,51 @@ export interface WalkOptions {
 
 const childPath = (path: string, key: string): string => (path ? `${path}.${key}` : key);
 
-const visit = (value: any, key: string | undefined, path: string, sensitive: boolean, options: WalkOptions): any => {
+/** Placeholder for an object that contains itself. */
+export const CIRCULAR = '[Circular]';
+
+/** Placeholder for values nested deeper than MAX_DEPTH, which would otherwise overflow the stack. */
+export const TOO_DEEP = '[Too deep]';
+
+export const MAX_DEPTH = 1000;
+
+/** Node's Buffer, looked up at run time so the package also works in browsers. */
+const NodeBuffer: { isBuffer(value: unknown): boolean; from(text: string): unknown } | undefined = (globalThis as any).Buffer;
+
+const isBuffer = (value: unknown): boolean => !!NodeBuffer && NodeBuffer.isBuffer(value);
+
+/** Decodes bytes as UTF-8 text, or returns undefined when they aren't valid text. */
+const decodeText = (bytes: Uint8Array): string | undefined => {
+    try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+        return undefined;
+    }
+};
+
+const errorToObject = (error: Error): Record<string, unknown> => {
+    const result: Record<string, unknown> = { name: error.name, message: error.message };
+    if (error.stack) {
+        result.stack = error.stack;
+    }
+    return Object.assign(result, error);
+};
+
+interface VisitState {
+    options: WalkOptions;
+    /** Objects on the current path, to detect circular references. */
+    ancestors: Set<object>;
+}
+
+const visit = (value: any, key: string | undefined, path: string, sensitive: boolean, state: VisitState): any => {
+    const { options } = state;
     const hidden = sensitive || (key !== undefined && !!options.isSensitiveKey?.(key));
-    if (typeof value === 'string' || typeof value === 'number') {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') {
+        if (typeof value === 'number' && !Number.isFinite(value)) {
+            return null;
+        }
         if (hidden && options.redact) {
-            return options.redact(value, path);
+            return options.redact(typeof value === 'bigint' ? String(value) : value, path);
         }
         if (typeof value === 'string') {
             return options.maskString(value, key, path);
@@ -81,31 +121,76 @@ const visit = (value: any, key: string | undefined, path: string, sensitive: boo
         const masked = options.maskString(text, key, path);
         return masked === text ? value : masked;
     }
-    if (Array.isArray(value)) {
-        return value.map((item, index) => visit(item, key, `${path}[${index}]`, hidden, options));
+    if (value === null || typeof value !== 'object') {
+        // booleans stay as they are; functions, symbols and undefined are dropped like JSON.stringify drops them
+        return typeof value === 'boolean' || value === null ? value : undefined;
     }
-    if (value !== null && typeof value === 'object') {
+    if (state.ancestors.has(value)) {
+        return CIRCULAR;
+    }
+    if (state.ancestors.size >= MAX_DEPTH) {
+        return TOO_DEEP;
+    }
+    if (isBuffer(value)) {
+        const text = decodeText(value as unknown as Uint8Array);
+        if (text === undefined) {
+            return value;
+        }
+        const masked = visit(text, key, path, hidden, state);
+        return masked === text ? value : NodeBuffer!.from(String(masked));
+    }
+    if (typeof value.toJSON === 'function' && !(value instanceof Map) && !(value instanceof Set)) {
+        // Dates, Mongoose ObjectIds, Decimal128 and similar values serialise themselves.
+        return visit(value.toJSON(key ?? ''), key, path, hidden, state);
+    }
+    state.ancestors.add(value);
+    try {
+        if (Array.isArray(value)) {
+            return value.map((item, index) => {
+                const masked = visit(item, key, `${path}[${index}]`, hidden, state);
+                return masked === undefined ? null : masked;
+            });
+        }
+        if (value instanceof Set) {
+            return new Set(Array.from(value, (item, index) => visit(item, key, `${path}[${index}]`, hidden, state)));
+        }
+        if (value instanceof Map) {
+            const result = new Map();
+            for (const [mapKey, mapValue] of value) {
+                const name = String(mapKey);
+                result.set(mapKey, visit(mapValue, name, childPath(path, name), hidden, state));
+            }
+            return result;
+        }
+        const source = value instanceof Error ? errorToObject(value) : value;
         const result: Record<string, any> = {};
-        for (const childKey of Object.keys(value)) {
-            result[childKey] = visit(value[childKey], childKey, childPath(path, childKey), hidden, options);
+        for (const childKey of Object.keys(source)) {
+            const masked = visit(source[childKey], childKey, childPath(path, childKey), hidden, state);
+            if (masked !== undefined) {
+                result[childKey] = masked;
+            }
         }
         return result;
+    } finally {
+        state.ancestors.delete(value);
     }
-    return value;
 };
 
 /**
- * Masks a string, or every value of an object or array. Objects are deep-copied
- * with a JSON round trip first (Dates become ISO strings, functions and
- * undefined values are dropped); keys are never changed. Other inputs are
- * returned unchanged.
+ * Masks a string, or every value of an object or array, and returns a copy;
+ * the input is never changed and keys are never masked. The copy follows
+ * JSON.stringify's rules (Dates and other values with toJSON become what
+ * toJSON returns, functions and undefined values are dropped), except that it
+ * also handles circular references ("[Circular]"), BigInt, Map, Set, Errors
+ * and Buffers that hold text, and replaces anything nested more than 1000
+ * levels deep with "[Too deep]". Other inputs are returned unchanged.
  */
 export const walk = (data: any, options: WalkOptions): any => {
     if (typeof data === 'string') {
         return options.maskString(data, undefined, '');
     }
     if (data !== null && typeof data === 'object') {
-        return visit(JSON.parse(JSON.stringify(data)), undefined, '', false, options);
+        return visit(data, undefined, '', false, { options, ancestors: new Set() });
     }
     return data;
 };

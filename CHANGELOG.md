@@ -2,6 +2,20 @@
 
 All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- Masking no longer throws on circular references (they become `"[Circular]"`) or BigInt values, and very deep objects stop at 1000 levels (`"[Too deep]"`) instead of overflowing the stack. This matters most inside logger hooks, where an error could break the request being logged.
+- Maps and Sets keep their type and have their values masked, instead of coming back as `{}`. Errors come back as `{ name, message, stack }` with the text masked, instead of `{}`. Buffers that hold text are masked and stay Buffers.
+- Aadhaar numbers written with spaces or dashes (`2341 2341 2346`) are masked.
+- 15-digit American Express card numbers are masked.
+- Email addresses with non-English letters (`josé@exämple.com`) are masked whole.
+- In `createMasker`, ISO date-times in date-of-birth fields and after date-of-birth labels (`birthDate: '1990-01-01T00:00:00Z'`) are masked. Other timestamps stay readable.
+- Passwords in connection strings and URLs (`postgres://admin:s3cr3t@db…`) are hidden instead of being garbled as an email address.
+
+### Added
+- New detectors, also used by `getUpdateLogData`: `apiKey` (AWS, GitHub, Stripe, OpenAI-style, Slack and Google keys, keeping their prefix), `privateKey` (PEM private keys), `urlCredentials` and `ipv6`. `isValidIPv6` is exported.
+
 ## 2.1.0 (2026-12-21)
 
 ### Added

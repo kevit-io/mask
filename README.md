@@ -7,7 +7,7 @@ This is a small utility that helps mask sensitive information from logs, databas
 It exposes simple functions that accept a string, an object or an array and replace sensitive data with masked data. Objects keep their keys and shape: only values are masked, and the input is never mutated.
 
 - Hides passwords, tokens, API keys and other secrets by field name
-- Detects Indian (Aadhaar, PAN, GSTIN, UPI, IFSC, voter ID, driving licence, mobile, PIN code), US (SSN, TIN) and EU (IBAN) identifiers, plus emails, international phone numbers, cards, IPs, JWTs and more
+- Detects Indian (Aadhaar, PAN, GSTIN, UPI, IFSC, voter ID, driving licence, mobile, PIN code), US (SSN, TIN) and EU (IBAN) identifiers, plus emails, international phone numbers, cards (including American Express), IPv4 and IPv6 addresses, JWTs, API keys, private keys and passwords in connection strings
 - Checks card, Aadhaar and IBAN check digits to avoid masking lookalike numbers
 - Works with CommonJS and ES modules, in Node.js and the browser, with TypeScript types and no dependencies
 - Ready-made add-ons for pino, winston, Express and Mongoose
@@ -86,7 +86,7 @@ const mask = createMasker({
 | `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `ifsc`, `voterId`, `drivingLicenseIN`, `mobile`, `pinCode`, `passport` |
 | `US` | `ssn`, `tin`, `driversLicense`, `healthInsurance` |
 | `EU` | `iban` |
-| `common` | `email`, `phone`, `creditCard`, `bankAccount`, `ipAddress`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
+| `common` | `privateKey`, `urlCredentials`, `apiKey`, `email`, `phone`, `creditCard`, `bankAccount`, `ipAddress`, `ipv6`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
 
 ### Report what was masked
 `withReport` returns the masked data and a list of what was found and where, which is useful for audits (GDPR, India's DPDP Act):
@@ -216,7 +216,7 @@ console.log(result);
 */
 ```
 
-Nested objects and arrays are masked too. Numbers are masked as text: a number that matches a pattern (for example a 10-digit mobile number stored as a number) comes back as a masked string, and other numbers, booleans and `null` are left as they are.
+Nested objects and arrays are masked too, and so are Maps, Sets, Errors and Buffers that hold text. Circular references come back as `"[Circular]"` and anything nested more than 1000 levels deep as `"[Too deep]"`, so masking never throws. Numbers are masked as text: a number that matches a pattern (for example a 10-digit mobile number stored as a number) comes back as a masked string, and other numbers, booleans and `null` are left as they are.
 
 ### Example with string data:
 ```ts

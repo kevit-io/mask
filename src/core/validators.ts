@@ -94,3 +94,31 @@ export const isValidSSN = (value: string): boolean => {
     const [, area, group, serial] = match;
     return area !== '000' && area !== '666' && area[0] !== '9' && group !== '00' && serial !== '0000';
 };
+
+/** IPv6 addresses, full or compressed with ::, optionally ending in an IPv4 address. */
+export const isValidIPv6 = (value: string): boolean => {
+    if (!/^[0-9A-Fa-f:.]+$/.test(value) || value.indexOf(':::') !== -1) {
+        return false;
+    }
+    const halves = value.split('::');
+    if (halves.length > 2) {
+        return false;
+    }
+    const groups = (part: string) => (part === '' ? [] : part.split(':'));
+    const head = groups(halves[0]);
+    const tail = halves.length === 2 ? groups(halves[1]) : [];
+    const all = head.concat(tail);
+    let count = all.length;
+    const last = all[all.length - 1];
+    if (last !== undefined && last.indexOf('.') !== -1) {
+        if (!isValidIPv4(last)) {
+            return false;
+        }
+        all.pop();
+        count += 1;
+    }
+    if (!all.every((group) => /^[0-9A-Fa-f]{1,4}$/.test(group))) {
+        return false;
+    }
+    return halves.length === 2 ? count < 8 : count === 8;
+};
