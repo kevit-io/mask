@@ -2,6 +2,11 @@
 
 All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Add-ons for loggers and frameworks: `pinoMaskOptions()` for pino, `winstonMaskFormat()` for winston, `requestLogger()` and `maskRequest()` for Express, and `mongooseMaskPlugin` for Mongoose. They take any masker and add no dependencies.
+
 ## 2.0.0 (2026-12-21)
 
 ### Breaking changes

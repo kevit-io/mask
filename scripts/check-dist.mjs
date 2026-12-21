@@ -9,6 +9,9 @@ const esm = await import('@kevit/mask');
 for (const [name, mod] of [['CommonJS', cjs], ['ESM', esm]]) {
     assert.equal(typeof mod.createMasker, 'function', `${name}: createMasker`);
     assert.equal(typeof mod.getUpdateLogData, 'function', `${name}: getUpdateLogData`);
+    for (const addon of ['pinoMaskOptions', 'winstonMaskFormat', 'requestLogger', 'maskRequest', 'mongooseMaskPlugin']) {
+        assert.equal(typeof mod[addon], 'function', `${name}: ${addon}`);
+    }
     assert.deepEqual(mod.getUpdateLogData({ email: 'abc@xyc.com', password: 'p' }), {
         email: 'XXXXXX@XXX.XX',
         password: '********',
