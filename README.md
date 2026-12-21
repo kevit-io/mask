@@ -258,6 +258,8 @@ updateMaskedCustom('order ORD-12345', /ORD-\d+/g, 'ORD-*****'); // 'order ORD-**
 - Some formats are identical, so the first matching rule wins. A driver's licence such as `A1234567` has the same format as a passport number and is masked as `A1XXXX67`. A 16-digit bank account number looks like a card number and is masked as `1234XXXXXXXX3456`. To mask these exactly, use `createMasker`, which uses field names to tell them apart, or call the individual function on the field.
 
 ## Upgrading from 1.x to 2.0.0
+The full list of changes in each version is in [CHANGELOG.md](CHANGELOG.md).
+
 2.0.0 adds `createMasker` and keeps every 1.x function, but three changes can affect existing code:
 
 - **`getUpdateLogData` hides more.** Values of sensitive fields (`password`, `accessToken`, `apiKey`, `x-api-key`, `set-cookie`, `otp`, … see `DEFAULT_SENSITIVE_KEYS`) become `********`, and so do values after those labels inside text, such as `password=hunter2` or `{"token":"abc"}`. In 1.x they were left as they were. If a test or log parser expects the old output, update it.
