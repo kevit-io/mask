@@ -59,7 +59,7 @@ mask({
 ### Options
 ```ts
 const mask = createMasker({
-  detectors: ['IN', 'common'],          // country groups and/or detector names; default: all except filePath and timestamp
+  detectors: ['IN', 'common'],          // groups and/or detector names; default: 'default' (everything except opt-in detectors)
   keys: ['customerNote', /^x-api-/i],   // extra fields to hide completely
   defaultKeys: true,                    // keep the built-in sensitive field list (default true)
   maskChar: '*',                        // replaces X in masks (default 'X')
@@ -68,24 +68,33 @@ const mask = createMasker({
   custom: [
     { name: 'orderId', pattern: /ORD-\d+/g, replace: 'ORD-****' },
   ],
+  paths: ['user.cards[*].cvv', '**.securityAnswer'],  // hide these values wherever the path matches
+  remove: ['debug', 'user.internal'],   // leave these out of the result altogether
+  maskStyle: 'partial',                 // 'partial' (default), 'full', 'fixed' or 'hash'
+  hashSalt: process.env.MASK_SALT,      // secret for maskStyle 'hash'
 });
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `detectors` | all except `filePath`, `timestamp` | Detector names, groups `'IN'`, `'US'`, `'EU'`, `'common'`, or `'all'` |
+| `detectors` | `['default']` | Detector names, groups `'IN'`, `'US'`, `'EU'`, `'common'`, `'personal'`, `'default'` (every detector that isn't opt-in) or `'all'` |
 | `keys` | `[]` | Extra field names (strings ignore case, `-` and `_`) or regular expressions (tested against the name as written and without `-` and `_`) |
 | `defaultKeys` | `true` | Include `DEFAULT_SENSITIVE_KEYS` |
 | `maskChar` | `'X'` | Single character used in masks |
 | `validate` | `true` | Skip values that fail their check-digit or range check |
 | `redactWith` | `'********'` | Replacement for values of sensitive fields |
 | `custom` | `[]` | Your own `{ name, pattern, replace }` rules, run after the built-in detectors. Look-arounds and `$1`/`$<name>` replacements work as in `String.prototype.replace` |
+| `paths` | `[]` | Paths whose whole value is hidden: `user.password`, `cards[*].number` (any index), `*.ssn` (any one key), `**.token` (any depth) |
+| `remove` | `[]` | Paths left out of the result, in the same syntax |
+| `maskStyle` | `'partial'` | `'partial'` keeps a few characters (`9833XXXX08`), `'full'` masks every letter and digit (`XXXXXXXXXX`), `'fixed'` hides the length too (`********`), `'hash'` gives `[mobile:3f9c…]`, the same for the same value, so you can match log lines without seeing the value. URL query values, connection-string passwords, bearer tokens and private keys always use their own mask |
+| `hashSalt` | `''` | Secret mixed into hashes. Phone numbers and similar short values can be found by hashing every possibility, so set this when you use `'hash'` |
 
 | Group | Detectors |
 |---|---|
 | `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `ifsc`, `voterId`, `drivingLicenseIN`, `mobile`, `pinCode`, `passport` |
 | `US` | `ssn`, `tin`, `driversLicense`, `healthInsurance` |
 | `EU` | `iban` |
+| `personal` (opt-in) | `personName` (fields such as `name`, `fullName`, `customerName`, and labels such as `full_name:`; `John Doe` → `J*** D**`), `address` (`address`, `street`, `shippingAddress`, …; `12 MG Road` → `XX XX XXXX`). Turn it on with `detectors: ['default', 'personal']` |
 | `common` | `privateKey`, `urlCredentials`, `apiKey`, `email`, `phone`, `creditCard`, `bankAccount`, `ipAddress`, `ipv6`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
 
 ### Report what was masked

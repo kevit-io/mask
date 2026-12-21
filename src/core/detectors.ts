@@ -34,10 +34,12 @@ export type DetectorName =
     | 'geoCoordinates'
     | 'username'
     | 'socialMediaHandle'
+    | 'personName'
+    | 'address'
     | 'filePath'
     | 'timestamp';
 
-export type GroupName = 'IN' | 'US' | 'EU' | 'common';
+export type GroupName = 'IN' | 'US' | 'EU' | 'common' | 'personal';
 
 export interface Detector {
     name: DetectorName;
@@ -60,8 +62,10 @@ export interface Detector {
      * `label` may only contain letters, `_`, `?`, `|` and `-`.
      */
     context?: { key: RegExp; label: string };
-    /** Off unless named explicitly in createMasker's `detectors` option. */
+    /** Off unless named in createMasker's `detectors` option, by name or (for the personal group) by group. */
     optIn?: boolean;
+    /** Ignore the maskStyle option: the mask already hides the secret and keeps only what makes the log readable. */
+    keepStyle?: boolean;
 }
 
 const fill = (length: number, maskChar: string): string => maskChar.repeat(Math.max(length, 0));
@@ -93,6 +97,7 @@ export const DETECTORS: Detector[] = [
         groups: ['common'],
         pattern: /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]{0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY-----/g,
         mask: () => '-----BEGIN PRIVATE KEY-----[REDACTED]-----END PRIVATE KEY-----',
+        keepStyle: true,
     },
     {
         // postgres://admin:s3cr3t@db.example.com -> postgres://admin:********@db.example.com
@@ -100,6 +105,7 @@ export const DETECTORS: Detector[] = [
         groups: ['common'],
         pattern: /\b([a-zA-Z][a-zA-Z0-9+.-]{1,30}:\/\/)([^:\/\s@]{0,256}):([^@\/\s]{1,256})@/g,
         mask: (_m, _c, [scheme, user]) => `${scheme}${user}:********@`,
+        keepStyle: true,
     },
     {
         // AKIAIOSFODNN7EXAMPLE -> AKIA********, ghp_..., sk_live_..., sk-proj-..., xoxb-..., AIza...
@@ -118,6 +124,7 @@ export const DETECTORS: Detector[] = [
         groups: ['common'],
         pattern: /\b(Bearer|Basic|Token)\s+[A-Za-z0-9\-._~+\/]{8,}=*/g,
         mask: (_m, c, [scheme]) => `${scheme} ${fill(8, c)}`,
+        keepStyle: true,
     },
     {
         // eyJhbGciOi... -> XXXXX.XXXXX.XXXXX
@@ -318,6 +325,7 @@ export const DETECTORS: Detector[] = [
         groups: ['common'],
         pattern: /([?&])([^=&#\s"']+)=[^&#\s"']+/g,
         mask: (_m, _c, [sep, param]) => `${sep}${param}=***`,
+        keepStyle: true,
     },
     {
         // 00:1A:2B:3C:4D:5E -> 00:1A:2B:3C:4D:XX
@@ -351,6 +359,30 @@ export const DETECTORS: Detector[] = [
         mask: () => '@******',
     },
     {
+        // John Doe -> J*** D** (only name fields and labels; opt-in through the personal group)
+        name: 'personName',
+        groups: ['personal'],
+        pattern: /\p{L}[\p{L}\p{M}'’.-]*(?:[ \t]+\p{L}[\p{L}\p{M}'’.-]*){0,5}/gu,
+        mask: (m) => m.replace(/(\p{L})([\p{L}\p{M}'’.-]*)/gu, (_w, first: string, rest: string) => first + '*'.repeat(rest.length)),
+        context: {
+            key: /^(?:(?:full|first|last|middle|given|family|display|customer|user|account_?holder|holder|contact)_?name|name|surname)$/i,
+            label: 'full_?name|first_?name|last_?name|surname|customer_?name|holder_?name',
+        },
+        optIn: true,
+    },
+    {
+        // 12 MG Road, Rajkot -> XX XX XXXX, XXXXXX (only address fields and labels; opt-in through the personal group)
+        name: 'address',
+        groups: ['personal'],
+        pattern: /[^\n\r"]{3,300}/g,
+        mask: (m, c) => m.replace(/[\p{L}\p{N}]/gu, c),
+        context: {
+            key: /^(?:(?:home|billing|shipping|postal|street|residential|permanent|current)_?)?address(?:_?line_?\d)?$|^street$|^addr$|^address_?\d$/i,
+            label: 'address|street|addr',
+        },
+        optIn: true,
+    },
+    {
         // /home/user/documents/file.txt -> /***/documents/***.txt
         name: 'filePath',
         groups: ['common'],
@@ -380,4 +412,4 @@ export const DETECTOR_BY_NAME = DETECTORS.reduce((map, detector) => {
     return map;
 }, {} as Record<DetectorName, Detector>);
 
-export const GROUP_NAMES: GroupName[] = ['IN', 'US', 'EU', 'common'];
+export const GROUP_NAMES: GroupName[] = ['IN', 'US', 'EU', 'common', 'personal'];

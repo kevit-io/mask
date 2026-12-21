@@ -14,6 +14,9 @@ All notable changes to `@kevit/mask` are listed here. The project follows [Seman
 - Passwords in connection strings and URLs (`postgres://admin:s3cr3t@db…`) are hidden instead of being garbled as an email address.
 
 ### Added
+- `createMasker` options `paths` (hide values by path, with `[*]`, `*` and `**` wildcards) and `remove` (leave fields out of the result).
+- `maskStyle`: `'full'`, `'fixed'` (hides the length) and `'hash'` (`[mobile:3f9c…]`, stable per value, with an optional `hashSalt`), besides the default `'partial'`.
+- An opt-in `personal` group with `personName` and `address` detectors for name and address fields and labels, and a `'default'` choice in `detectors` so you can write `['default', 'personal']`.
 - New detectors, also used by `getUpdateLogData`: `apiKey` (AWS, GitHub, Stripe, OpenAI-style, Slack and Google keys, keeping their prefix), `privateKey` (PEM private keys), `urlCredentials` and `ipv6`. `isValidIPv6` is exported.
 
 ## 2.1.0 (2026-12-21)
