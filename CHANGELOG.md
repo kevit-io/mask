@@ -2,7 +2,7 @@
 
 All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.2.0 (2026-12-21)
 
 ### Fixed
 - Masking no longer throws on circular references (they become `"[Circular]"`) or BigInt values, and very deep objects stop at 1000 levels (`"[Too deep]"`) instead of overflowing the stack. This matters most inside logger hooks, where an error could break the request being logged.
