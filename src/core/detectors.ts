@@ -1,4 +1,17 @@
-import { isValidAadhaar, isValidCardNumber, isValidIBAN, isValidIPv4, isValidIPv6, isValidSSN } from './validators';
+import {
+    isValidAadhaar,
+    isValidCardNumber,
+    isValidDutchBsn,
+    isValidFrenchNir,
+    isValidIBAN,
+    isValidIPv4,
+    isValidIPv6,
+    isValidItalianFiscalCode,
+    isValidNhsNumber,
+    isValidPesel,
+    isValidSpanishId,
+    isValidSSN,
+} from './validators';
 
 export type DetectorName =
     | 'privateKey'
@@ -38,9 +51,18 @@ export type DetectorName =
     | 'personName'
     | 'address'
     | 'filePath'
-    | 'timestamp';
+    | 'timestamp'
+    | 'ukNino'
+    | 'ukNhsNumber'
+    | 'ukPostcode'
+    | 'ukSortCode'
+    | 'esDni'
+    | 'itFiscalCode'
+    | 'frNir'
+    | 'nlBsn'
+    | 'plPesel';
 
-export type GroupName = 'IN' | 'US' | 'EU' | 'common' | 'personal';
+export type GroupName = 'IN' | 'US' | 'UK' | 'EU' | 'common' | 'personal';
 
 export interface Detector {
     name: DetectorName;
@@ -76,6 +98,12 @@ const fill = (length: number, maskChar: string): string => maskChar.repeat(Math.
 /** Keeps the first `start` and last `end` characters and masks the rest. */
 const keepEnds = (value: string, start: number, end: number, maskChar: string): string =>
     value.slice(0, start) + fill(value.length - start - end, maskChar) + value.slice(value.length - end);
+
+/** Masks every digit except the last `keep`, leaving spaces and dashes in place. */
+const maskDigitsKeepLast = (value: string, keep: number, maskChar: string): string => {
+    let left = value.replace(/\D/g, '').length - keep;
+    return value.replace(/\d/g, (digit) => (left-- > 0 ? maskChar : digit));
+};
 
 const withChar = (template: string, maskChar: string): string => template.replace(/X/g, maskChar);
 
@@ -135,6 +163,84 @@ export const DETECTORS: Detector[] = [
         groups: ['common'],
         pattern: /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g,
         mask: (_m, c) => `${fill(5, c)}.${fill(5, c)}.${fill(5, c)}`,
+    },
+    {
+        // AB 12 34 56 C -> AB XX XX XX C
+        name: 'ukNino',
+        groups: ['UK'],
+        pattern: /\b(?!BG|GB|KN|NK|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D]\b/g,
+        mask: (m, c) => m.replace(/\d/g, c),
+    },
+    {
+        // nhs: 943 476 5919 -> XXX XXX XX19
+        name: 'ukNhsNumber',
+        groups: ['UK'],
+        pattern: /\b\d{3}[ -]?\d{3}[ -]?\d{4}\b/g,
+        mask: (m, c) => maskDigitsKeepLast(m, 2, c),
+        validate: isValidNhsNumber,
+        context: { key: /nhs/i, label: 'nhs_?number|nhs_?no|nhs' },
+    },
+    {
+        // postcode: SW1A 1AA -> SW1A XXX
+        name: 'ukPostcode',
+        groups: ['UK'],
+        pattern: /\b(GIR|[A-PR-UWYZ](?:\d[\dA-HJKPSTUW]?|[A-HK-Y]\d[\dABEHMNPRV-Y]?))( ?)(\d[ABD-HJLNP-UW-Z]{2})\b/g,
+        mask: (_m, c, [outward, space]) => `${outward}${space}${fill(3, c)}`,
+        context: { key: /post_?code|postal/i, label: 'post_?code|postal_?code' },
+    },
+    {
+        // sort code: 12-34-56 -> XX-XX-56
+        name: 'ukSortCode',
+        groups: ['UK'],
+        pattern: /\b\d{2}-?\d{2}-?\d{2}\b/g,
+        mask: (m, c) => maskDigitsKeepLast(m, 2, c),
+        context: { key: /sort_?code/i, label: 'sort_?code' },
+    },
+    {
+        // 12345678Z -> 1XXXXXXXZ (Spanish DNI; NIEs such as X1234567L too)
+        name: 'esDni',
+        groups: ['EU'],
+        pattern: /\b(?:\d{8}|[XYZ]\d{7})-?[A-HJ-NP-TV-Z]\b/g,
+        mask: (m, c) => keepEnds(m, 1, 1, c),
+        validate: isValidSpanishId,
+    },
+    {
+        // RSSMRA85T10A562S -> RSSXXXXXXXXXXXXS
+        name: 'itFiscalCode',
+        groups: ['EU'],
+        pattern: /\b[A-Z]{6}[\dLMNP-V]{2}[A-EHLMPR-T][\dLMNP-V]{2}[A-Z][\dLMNP-V]{3}[A-Z]\b/g,
+        mask: (m, c) => keepEnds(m, 3, 1, c),
+        validate: isValidItalianFiscalCode,
+    },
+    {
+        // nir: 2 84 12 76 451 089 93 -> 2 XX XX XX XXX XXX 93
+        name: 'frNir',
+        groups: ['EU'],
+        pattern: /\b[12] ?\d{2} ?\d{2} ?(?:\d{2}|2[AB]) ?\d{3} ?\d{3} ?\d{2}\b/g,
+        mask: (m, c) => m[0] + maskDigitsKeepLast(m.slice(1), 2, c).replace(/[AB]/g, c),
+        validate: isValidFrenchNir,
+        context: {
+            key: /nir|insee|secu(rite)?_?sociale|social_?security/i,
+            label: 'nir|insee|securite_?sociale|social_?security_?number',
+        },
+    },
+    {
+        // bsn: 111222333 -> XXXXXXX33
+        name: 'nlBsn',
+        groups: ['EU'],
+        pattern: /\b\d{9}\b/g,
+        mask: (m, c) => maskDigitsKeepLast(m, 2, c),
+        validate: isValidDutchBsn,
+        context: { key: /bsn|burger_?service/i, label: 'bsn|burgerservicenummer' },
+    },
+    {
+        // pesel: 44051401359 -> XXXXXXXXX59
+        name: 'plPesel',
+        groups: ['EU'],
+        pattern: /\b\d{11}\b/g,
+        mask: (m, c) => maskDigitsKeepLast(m, 2, c),
+        validate: isValidPesel,
+        context: { key: /pesel/i, label: 'pesel' },
     },
     {
         // 27AAPFU0939F1ZV -> 27XXXXXXXXXX1ZV
@@ -434,4 +540,4 @@ export const DETECTOR_BY_NAME = DETECTORS.reduce((map, detector) => {
     return map;
 }, {} as Record<DetectorName, Detector>);
 
-export const GROUP_NAMES: GroupName[] = ['IN', 'US', 'EU', 'common', 'personal'];
+export const GROUP_NAMES: GroupName[] = ['IN', 'US', 'UK', 'EU', 'common', 'personal'];
