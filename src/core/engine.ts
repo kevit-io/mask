@@ -76,7 +76,11 @@ const labelledPattern = (detector: Detector): RegExp => {
     if (!pattern && detector.context) {
         const label = caseInsensitive(detector.context.label);
         const source = detector.contextPattern ?? detector.pattern;
-        pattern = new RegExp(`((?:${label})[\\w-]*["']?\\s*[:=]\\s*["']?)(?:${source.source})`, source.flags);
+        // `pincode: 360001`, `"pin_code":"360001"`, and unless strict also `passport J8369854` or `account no. 1234567890`
+        const separator = detector.context.strict
+            ? `["']?\\s*[:=]\\s*["']?`
+            : `(?:["']?\\s*[:=]\\s*["']?|[ \\t]+(?:(?:number|num|no\\.?|#)[ \\t]*)?(?:is[ \\t]+|[:=][ \\t]*)?)`;
+        pattern = new RegExp(`((?:${label})[\\w-]*${separator})(?:${source.source})`, source.flags);
         labelledPatterns.set(detector, pattern);
     }
     return pattern as RegExp;
@@ -302,11 +306,13 @@ export const keyMatcher = (keys: (string | RegExp)[]): ((key: string) => boolean
 };
 
 /**
- * `<label><separator>` inside free text, e.g. `password=`, `"apiKey":` or
- * `Authorization: `. Labels right after `?` or `&` are URL query parameters,
- * which the url detector handles.
+ * `<label><separator>` inside free text, e.g. `password=`, `"apiKey":`,
+ * `Authorization: `, `password is ` (not before words such as "required" or
+ * "invalid") or `otp ` before a number. Labels right after `?` or `&` are URL
+ * query parameters, which the url detector handles.
  */
-const SECRET_LABEL = /(?<![\w?&-])(["']?)([A-Za-z][\w-]{0,63})\1(\s*[:=]\s*)/g;
+const SECRET_LABEL =
+    /(?<![\w?&-])(["']?)([A-Za-z][\w-]{0,63})\1(\s*[:=]\s*|[ \t]+(?:is|was)[ \t]+(?!(?:required|invalid|incorrect|missing|empty|expired|wrong|valid|correct|not|too|set|reset|changed|updated|null|undefined|blank|weak|strong)\b)|[ \t]+(?=\d{3,12}\b))/gi;
 
 /** The value after a label: a quoted string, or an unquoted run (with an optional auth scheme). */
 const SECRET_VALUE = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|(?![{\[])(?:(?:Bearer|Basic|Token)\s+)?[^\s"'&,;}\]]+/y;

@@ -2,6 +2,19 @@
 
 All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
+## 2.3.0 (2026-12-24)
+
+### Added
+- `landlineIN` detector (IN group) for Indian landline numbers with an STD code: `080-26554321` → `080-XXXXXX21`.
+- Values written in plain words are hidden: `password is hunter2`, `otp is 482913`, `cvv 123` and `otp 482913`. Status messages such as `password is required` or `token is expired` are left alone.
+- Labels for field-name detectors also work with a space, `no.`, `number` or `number is` instead of `:`: `passport J8369854`, `account no. 1234567890`, `account number is 1234567890`. Labels for detectors that match any word (username, name, address) still need `:` or `=`.
+
+### Fixed
+- npm scopes such as `@kevit/mask` and `@types/node` are no longer masked as social media handles. Dotted handles such as `@john.doe` are masked whole.
+- Version numbers such as `v1.2.3.4`, `version 2.10.3.4` and `1.2.3.4.5` are no longer masked as IP addresses.
+- Numbers starting with `+` that are too short for a phone number (`+12345678`) are no longer masked as international phone numbers.
+- Two numbers inside a list of version numbers (`3.2.1.0, 1.2.3`) are no longer masked as coordinates.
+
 ## 2.2.0 (2026-12-21)
 
 ### Fixed

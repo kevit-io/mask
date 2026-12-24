@@ -50,8 +50,9 @@ mask({
 
 ### What createMasker does differently
 - **Sensitive fields are always hidden.** Values of fields such as `password`, `secret`, `accessToken`, `apiKey`, `authorization`, `cookie`, `session`, `otp`, `pin`, `cvv` and `credentials` are replaced with `********`, whatever they contain, including everything nested inside them. Header-style names such as `x-api-key`, `set-cookie` and `session-id` count too, while counters such as `max_tokens` are left alone. See `DEFAULT_SENSITIVE_KEYS`.
+- **Secrets written in plain words are hidden too:** `password is hunter2` and `otp 482913` become `password is ********` and `otp ********`, while messages such as `password is required` stay as they are.
 - **Secrets inside text are hidden.** In a log line or a stringified JSON body, the value after a sensitive label is replaced: `password=hunter2` becomes `password=********`, `{"token":"abc"}` becomes `{"token":"********"}` (JSON stays valid) and `Authorization: Bearer abc…` becomes `Authorization: Bearer ********`.
-- **Generic formats need context.** Any 6-digit number looks like a PIN code, and any 9–18 digits look like a bank account. These detectors (PIN code, bank account, passport, driver's licence, date of birth, TIN, health insurance, employee ID, username) only run on fields with a matching name (`pincode`, `accountNumber`, `passportNo`, `dob`, …) or on text after a matching label (`pincode: 360001`). Order IDs, prices and timestamps stay readable.
+- **Generic formats need context.** Any 6-digit number looks like a PIN code, and any 9–18 digits look like a bank account. These detectors (PIN code, bank account, passport, driver's licence, date of birth, TIN, health insurance, employee ID, username) only run on fields with a matching name (`pincode`, `accountNumber`, `passportNo`, `dob`, …) or on text after a matching label (`pincode: 360001`, `passport J8369854`, `account number is 1234567890`). Order IDs, prices and timestamps stay readable.
 - **Check digits are validated.** Card numbers (Luhn), Aadhaar numbers (Verhoeff), IBANs (mod-97), IPv4 addresses and SSNs are only masked when they are valid, so `1234 5678 9012 3456` is left alone.
 - **More secrets are detected:** bearer tokens, JWTs, UPI IDs, GSTINs, IFSC codes, Indian driving licences, voter IDs (on matching fields and labels) and international phone numbers.
 - **Codes stay readable.** A 10-digit number inside a code such as `INV-9876543210` or `ORDER_9876543210` is not masked as a mobile number.
@@ -91,7 +92,7 @@ const mask = createMasker({
 
 | Group | Detectors |
 |---|---|
-| `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `ifsc`, `voterId`, `drivingLicenseIN`, `mobile`, `pinCode`, `passport` |
+| `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `ifsc`, `voterId`, `drivingLicenseIN`, `mobile`, `landlineIN`, `pinCode`, `passport` |
 | `US` | `ssn`, `tin`, `driversLicense`, `healthInsurance` |
 | `EU` | `iban` |
 | `personal` (opt-in) | `personName` (fields such as `name`, `fullName`, `customerName`, and labels such as `full_name:`; `John Doe` → `J*** D**`), `address` (`address`, `street`, `shippingAddress`, …; `12 MG Road` → `XX XX XXXX`). Turn it on with `detectors: ['default', 'personal']` |

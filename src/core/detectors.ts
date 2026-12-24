@@ -10,6 +10,7 @@ export type DetectorName =
     | 'aadhaar'
     | 'mobile'
     | 'phone'
+    | 'landlineIN'
     | 'email'
     | 'upi'
     | 'pan'
@@ -60,8 +61,10 @@ export interface Detector {
      * number looks like a PIN code). In createMasker such a detector only runs on
      * values whose key matches `key`, or on text right after a label matching `label`.
      * `label` may only contain letters, `_`, `?`, `|` and `-`.
+     * Labels are followed by `:`/`=`, or by a space (as in `passport J8369854`);
+     * `strict` allows only `:`/`=`, for detectors whose pattern matches any word.
      */
-    context?: { key: RegExp; label: string };
+    context?: { key: RegExp; label: string; strict?: boolean };
     /** Off unless named in createMasker's `detectors` option, by name or (for the personal group) by group. */
     optIn?: boolean;
     /** Ignore the maskStyle option: the mask already hides the secret and keeps only what makes the log readable. */
@@ -158,11 +161,26 @@ export const DETECTORS: Detector[] = [
         mask: (_m, c, [prefix, number]) => (prefix ?? '') + keepEnds(number, 4, 2, c),
     },
     {
+        // 080-26554321, 022 2345 6789 or 0281-2451234 -> 080-XXXXXX21 (STD code and 6 to 8 digits, 10 digits without the 0)
+        name: 'landlineIN',
+        groups: ['IN'],
+        pattern: /(?<![\w-])0[1-9]\d{1,3}[\s-]\d{2,4}[\s-]?\d{2,6}\b(?![\s-]?\d)/g,
+        mask: (m, c) => {
+            const digits = m.replace(/\D/g, '');
+            const std = m.match(/^0\d+/)?.[0] ?? '';
+            return digits.length === 11 ? std + maskDigits(m.slice(std.length), 0, 2, c) : m;
+        },
+    },
+    {
         // +44 20 7946 0958 -> +44 XX XXXX XX58 (international numbers; +91 numbers use the mobile rule)
         name: 'phone',
         groups: ['common'],
         pattern: /(?<![\w+])\+(?!91)([1-9]\d{0,2})((?:[\s.-]?\(?\d\)?){7,12})(?![\d])/g,
-        mask: (m, c, [code]) => maskDigits(m, code.length + 1, 2, c),
+        // E.164 numbers have 10 to 15 digits with the country code; fewer is more likely an amount or an ID.
+        mask: (m, c, [code]) => {
+            const digits = m.replace(/\D/g, '').length;
+            return digits >= 10 && digits <= 15 ? maskDigits(m, code.length + 1, 2, c) : m;
+        },
     },
     {
         // abc@xyc.com -> XXXXXX@XXX.XX
@@ -236,7 +254,8 @@ export const DETECTORS: Detector[] = [
         // 192.168.1.1 -> 192.***.***.1
         name: 'ipAddress',
         groups: ['common'],
-        pattern: /\b(\d{1,3})\.\d{1,3}\.\d{1,3}\.(\d{1,3})\b/g,
+        // Not version numbers: v1.2.3.4, version 2.10.3.4 or 1.2.3.4.5
+        pattern: /(?<!(?:\b[vV]|versions?|ver|releases?|build|firmware)[\s:=]{0,3}|\d\.)\b(\d{1,3})\.\d{1,3}\.\d{1,3}\.(\d{1,3})\b(?!\.\d)/gi,
         mask: (_m, _c, [first, last]) => `${first}.***.***.${last}`,
         validate: isValidIPv4,
     },
@@ -338,7 +357,8 @@ export const DETECTORS: Detector[] = [
         // 37.7749,-122.4194 -> 37.****,-122.**** (only valid latitude,longitude pairs)
         name: 'geoCoordinates',
         groups: ['common'],
-        pattern: /(-?\d{1,3})\.\d+(\s*,\s*)(-?\d{1,3})\.\d+/g,
+        // Not two numbers inside a list of version numbers (3.2.1.0, 1.2.3)
+        pattern: /(?<![\d.])(-?\d{1,3})\.\d+(\s*,\s*)(-?\d{1,3})\.\d+(?!\d|\.\d)/g,
         mask: (m, _c, [lat, sep, lng]) =>
             Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180 ? `${lat}.****${sep}${lng}.****` : m,
     },
@@ -348,14 +368,14 @@ export const DETECTORS: Detector[] = [
         groups: ['common'],
         pattern: /\b(\w)\w+(\w)\b/g,
         mask: (_m, _c, [first, last]) => `${first}*******${last}`,
-        context: { key: /^(user_?name|login)$/i, label: 'user_?name|login' },
+        context: { key: /^(user_?name|login)$/i, label: 'user_?name|login', strict: true },
     },
     {
-        // @johndoe -> @****** (not the @ inside an email address)
+        // @johndoe or @john.doe -> @****** (not the @ inside an email address)
         name: 'socialMediaHandle',
         groups: ['common'],
-        // Not the @ inside an email address or after a masked password in a URL.
-        pattern: /(?<![\w.*])@\w+/g,
+        // Not the @ inside an email address, after a masked password in a URL, or in an npm scope (@types/node).
+        pattern: /(?<![\w.*])@\w+(?:\.\w+)*(?![\w\/-])/g,
         mask: () => '@******',
     },
     {
@@ -367,6 +387,7 @@ export const DETECTORS: Detector[] = [
         context: {
             key: /^(?:(?:full|first|last|middle|given|family|display|customer|user|account_?holder|holder|contact)_?name|name|surname)$/i,
             label: 'full_?name|first_?name|last_?name|surname|customer_?name|holder_?name',
+            strict: true,
         },
         optIn: true,
     },
@@ -379,6 +400,7 @@ export const DETECTORS: Detector[] = [
         context: {
             key: /^(?:(?:home|billing|shipping|postal|street|residential|permanent|current)_?)?address(?:_?line_?\d)?$|^street$|^addr$|^address_?\d$/i,
             label: 'address|street|addr',
+            strict: true,
         },
         optIn: true,
     },
