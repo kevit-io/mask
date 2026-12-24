@@ -122,3 +122,87 @@ export const isValidIPv6 = (value: string): boolean => {
     }
     return halves.length === 2 ? count < 8 : count === 8;
 };
+
+/** UK NHS numbers: 10 digits with a modulus 11 check digit. */
+export const isValidNhsNumber = (value: string): boolean => {
+    const digits = digitsOf(value);
+    if (!/^\d{10}$/.test(digits)) {
+        return false;
+    }
+    let sum = 0;
+    for (let i = 0; i < 9; i++) {
+        sum += Number(digits[i]) * (10 - i);
+    }
+    const check = 11 - (sum % 11);
+    return check !== 10 && (check === 11 ? 0 : check) === Number(digits[9]);
+};
+
+/** Spanish DNI (8 digits) and NIE (X, Y or Z and 7 digits) with their check letter. */
+export const isValidSpanishId = (value: string): boolean => {
+    const id = digitsOf(value).toUpperCase();
+    if (!/^(\d{8}|[XYZ]\d{7})[A-Z]$/.test(id)) {
+        return false;
+    }
+    const number = Number(id.slice(0, 8).replace('X', '0').replace('Y', '1').replace('Z', '2'));
+    return 'TRWAGMYFPDXBNJZSQVHLCKE'[number % 23] === id[8];
+};
+
+const CF_ODD = [1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23];
+
+/** Italian codice fiscale: 16 characters with a check letter (letters standing in for digits allowed). */
+export const isValidItalianFiscalCode = (value: string): boolean => {
+    const code = value.toUpperCase();
+    if (!/^[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-EHLMPR-T][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/.test(code)) {
+        return false;
+    }
+    let sum = 0;
+    for (let i = 0; i < 15; i++) {
+        const char = code.charCodeAt(i);
+        // Digits count as the letter in the same place (0 = A, 1 = B, ...).
+        const index = char <= 57 ? char - 48 : char - 65;
+        sum += i % 2 === 0 ? CF_ODD[index] : index;
+    }
+    return String.fromCharCode(65 + (sum % 26)) === code[15];
+};
+
+/** French NIR (social security number): 13 digits and a 2-digit key; Corsica's 2A and 2B are allowed. */
+export const isValidFrenchNir = (value: string): boolean => {
+    const nir = digitsOf(value).toUpperCase();
+    if (!/^[12]\d{4}(\d{2}|2A|2B)\d{6}\d{2}$/.test(nir)) {
+        return false;
+    }
+    const body = nir.slice(0, 13).replace('2A', '19').replace('2B', '18');
+    let rest = 0;
+    for (const digit of body) {
+        rest = (rest * 10 + Number(digit)) % 97;
+    }
+    return 97 - rest === Number(nir.slice(13));
+};
+
+/** Dutch BSN: 9 digits that pass the "11 test". */
+export const isValidDutchBsn = (value: string): boolean => {
+    const digits = digitsOf(value);
+    if (!/^\d{9}$/.test(digits)) {
+        return false;
+    }
+    let sum = -Number(digits[8]);
+    for (let i = 0; i < 8; i++) {
+        sum += Number(digits[i]) * (9 - i);
+    }
+    return sum > 0 && sum % 11 === 0;
+};
+
+const PESEL_WEIGHTS = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3];
+
+/** Polish PESEL: 11 digits with a weighted check digit. */
+export const isValidPesel = (value: string): boolean => {
+    const digits = digitsOf(value);
+    if (!/^\d{11}$/.test(digits)) {
+        return false;
+    }
+    let sum = 0;
+    for (let i = 0; i < 10; i++) {
+        sum += Number(digits[i]) * PESEL_WEIGHTS[i];
+    }
+    return (10 - (sum % 10)) % 10 === Number(digits[10]);
+};

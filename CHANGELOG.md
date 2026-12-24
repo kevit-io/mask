@@ -2,6 +2,18 @@
 
 All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
+## 2.4.0 (2026-12-24)
+
+### Added
+- `createMaskStream()`: a Node.js Transform stream that masks log files and pipes line by line, with JSON lines masked field by field. `createWebMaskStream()` does the same as a web `TransformStream`.
+- `UK` group: `ukNino` (National Insurance number, masked anywhere), and `ukNhsNumber`, `ukPostcode` and `ukSortCode` on matching fields or labels.
+- `EU` group: `esDni` (Spanish DNI and NIE) and `itFiscalCode` (Italian codice fiscale), masked anywhere when their check letter is right, and `frNir`, `nlBsn` and `plPesel` on matching fields or labels, with their check digits.
+- Validators `isValidNhsNumber`, `isValidSpanishId`, `isValidItalianFiscalCode`, `isValidFrenchNir`, `isValidDutchBsn` and `isValidPesel`.
+
+### Changed
+- Labels written with a space or a dash where the field name has an underscore are now recognised: `pin code 360001` and `sort code 12-34-56` are masked like `pin_code` and `sort_code`.
+- `getUpdateLogData` is unchanged: the new detectors are only in `createMasker`.
+
 ## 2.3.0 (2026-12-24)
 
 ### Added

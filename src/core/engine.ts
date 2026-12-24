@@ -74,7 +74,8 @@ const labelledPatterns = new WeakMap<Detector, RegExp>();
 const labelledPattern = (detector: Detector): RegExp => {
     let pattern = labelledPatterns.get(detector);
     if (!pattern && detector.context) {
-        const label = caseInsensitive(detector.context.label);
+        // `_` in a label also matches a space or a dash: `sort_?code` finds `sort code`.
+        const label = caseInsensitive(detector.context.label).replace(/_/g, '[_ -]');
         const source = detector.contextPattern ?? detector.pattern;
         // `pincode: 360001`, `"pin_code":"360001"`, and unless strict also `passport J8369854` or `account no. 1234567890`
         const separator = detector.context.strict

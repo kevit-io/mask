@@ -10,7 +10,7 @@ const esm = await import('@kevit/mask');
 for (const [name, mod] of [['CommonJS', cjs], ['ESM', esm]]) {
     assert.equal(typeof mod.createMasker, 'function', `${name}: createMasker`);
     assert.equal(typeof mod.getUpdateLogData, 'function', `${name}: getUpdateLogData`);
-    for (const addon of ['pinoMaskOptions', 'winstonMaskFormat', 'requestLogger', 'maskRequest', 'mongooseMaskPlugin']) {
+    for (const addon of ['pinoMaskOptions', 'winstonMaskFormat', 'requestLogger', 'maskRequest', 'mongooseMaskPlugin', 'createMaskStream', 'createWebMaskStream']) {
         assert.equal(typeof mod[addon], 'function', `${name}: ${addon}`);
     }
     assert.deepEqual(mod.getUpdateLogData({ email: 'abc@xyc.com', password: 'p' }), {
@@ -18,6 +18,7 @@ for (const [name, mod] of [['CommonJS', cjs], ['ESM', esm]]) {
         password: '********',
     });
     assert.equal(mod.createMasker({ maskChar: '*' })('9833316908'), '9833****08');
+    assert.equal(mod.createMasker({ detectors: ['UK'] })('NI AB 12 34 56 C'), 'NI AB XX XX XX C');
     console.log(`${name} build OK`);
 }
 

@@ -78,7 +78,7 @@ const mask = createMasker({
 
 | Option | Default | Description |
 |---|---|---|
-| `detectors` | `['default']` | Detector names, groups `'IN'`, `'US'`, `'EU'`, `'common'`, `'personal'`, `'default'` (every detector that isn't opt-in) or `'all'` |
+| `detectors` | `['default']` | Detector names, groups `'IN'`, `'US'`, `'UK'`, `'EU'`, `'common'`, `'personal'`, `'default'` (every detector that isn't opt-in) or `'all'` |
 | `keys` | `[]` | Extra field names (strings ignore case, `-` and `_`) or regular expressions (tested against the name as written and without `-` and `_`) |
 | `defaultKeys` | `true` | Include `DEFAULT_SENSITIVE_KEYS` |
 | `maskChar` | `'X'` | Single character used in masks |
@@ -94,7 +94,8 @@ const mask = createMasker({
 |---|---|
 | `IN` | `aadhaar`, `pan`, `gstin`, `upi`, `ifsc`, `voterId`, `drivingLicenseIN`, `mobile`, `landlineIN`, `pinCode`, `passport` |
 | `US` | `ssn`, `tin`, `driversLicense`, `healthInsurance` |
-| `EU` | `iban` |
+| `UK` | `ukNino` (National Insurance number, `AB 12 34 56 C` → `AB XX XX XX C`), `ukNhsNumber`, `ukPostcode` (`SW1A 1AA` → `SW1A XXX`), `ukSortCode` |
+| `EU` | `iban`, `esDni` (Spanish DNI and NIE), `itFiscalCode` (Italian codice fiscale), `frNir` (French social security number), `nlBsn` (Dutch BSN), `plPesel` (Polish PESEL) |
 | `personal` (opt-in) | `personName` (fields such as `name`, `fullName`, `customerName`, and labels such as `full_name:`; `John Doe` → `J*** D**`), `address` (`address`, `street`, `shippingAddress`, …; `12 MG Road` → `XX XX XXXX`). Turn it on with `detectors: ['default', 'personal']` |
 | `common` | `privateKey`, `urlCredentials`, `apiKey`, `email`, `phone`, `creditCard`, `bankAccount`, `ipAddress`, `ipv6`, `macAddress`, `url`, `jwt`, `bearerToken`, `geoCoordinates`, `dob`, `employeeId`, `username`, `socialMediaHandle` (+ opt-in `filePath`, `timestamp`) |
 
@@ -114,7 +115,7 @@ const { result, findings } = createMasker().withReport({
 ```
 
 ### Validators
-The check-digit validators are exported too: `isValidCardNumber`, `isValidAadhaar`, `isValidIBAN`, `isValidIPv4` and `isValidSSN`.
+The check-digit validators are exported too: `isValidCardNumber`, `isValidAadhaar`, `isValidIBAN`, `isValidIPv4`, `isValidIPv6`, `isValidSSN`, `isValidNhsNumber`, `isValidSpanishId`, `isValidItalianFiscalCode`, `isValidFrenchNir`, `isValidDutchBsn` and `isValidPesel`.
 
 ## Logger and framework add-ons
 Each add-on takes an optional masker (from `createMasker`, or `getUpdateLogData`) and uses `createMasker()` by default. They don't import the libraries they work with, so the package still has no dependencies.
@@ -194,6 +195,22 @@ import { mongooseMaskPlugin } from '@kevit/mask';
 
 userSchema.plugin(mongooseMaskPlugin, { toJSON: true });
 JSON.stringify(user); // {"email":"XXXXXX@XXX.XX","password":"********",...}
+```
+
+## Masking streams
+`createMaskStream` is a Node.js Transform stream that masks text line by line, so large log files and live pipes never have to fit in memory. Like the command-line tool, it masks JSON lines field by field and other lines as text.
+```javascript
+const fs = require('fs');
+const { pipeline } = require('stream/promises');
+const { createMaskStream } = require('@kevit/mask');
+
+await pipeline(fs.createReadStream('app.log'), createMaskStream(), fs.createWriteStream('app.masked.log'));
+```
+It takes every `createMasker` option, plus `mask` (a masker of your own, or `getUpdateLogData`), `text: true` (don't parse JSON lines) and `maxLineLength` (default 1,048,576 characters; a longer line is masked and written without waiting for its end). It keeps `\r\n` line endings and needs Node.js 20.16 or later.
+
+`createWebMaskStream` does the same as a web `TransformStream`, for browsers, Deno, Bun and edge runtimes:
+```javascript
+const masked = response.body.pipeThrough(createWebMaskStream({ detectors: ['IN', 'common'] }));
 ```
 
 ## Masking log files from the command line
