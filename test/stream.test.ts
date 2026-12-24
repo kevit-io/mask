@@ -66,7 +66,7 @@ describe('createMaskStream', () => {
         const pieces: string[] = [];
         stream.on('data', (piece: any) => pieces.push(piece.toString()));
         stream.write('password: hunter2 and more');
-        await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setTimeout(resolve, 0));
         expect(pieces.join('')).toBe('password: ******** and more');
         stream.end();
     });
