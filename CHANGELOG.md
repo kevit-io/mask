@@ -2,6 +2,18 @@
 
 All notable changes to `@kevit/mask` are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
+## 2.5.0 (2026-12-24)
+
+### Fixed
+- Indian mobile numbers written in groups are masked: `98333 16908`, `98333-16908`, and after `+91` any grouping (`+91 983 331 6908`). Landlines after `+91` (`+91 22 2345 6789`) are masked too. This also applies to `getUpdateLogData` and `updateMaskedMobileNumber`.
+- `createMasker` masks SSNs without dashes (`123456789`, `123 45 6789`) in `ssn` and `socialSecurityNumber` fields and after those labels. SSNs with dashes are still masked anywhere.
+- `createMasker` masks dates of birth with the month in words (`born on 1 Jan 1990`, `DOB: January 1st, 1990`) or with dots (`01.01.1990`) in date-of-birth fields and after their labels, and recognises the labels `birth date` and `born on`.
+- US driver's licences are masked after the labels `license` and `licence` (`license: A1234567`). These labels never matched before.
+
+### Changed
+- Masking objects is 2 to 3 times faster: patterns are skipped on text that can't contain a match, and the rules for each field name are worked out once.
+- `isValidSSN` accepts spaces between the groups, like the other validators.
+
 ## 2.4.0 (2026-12-24)
 
 ### Added

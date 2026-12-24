@@ -47,9 +47,42 @@ const styled = (detector: Detector, original: string, masked: string, ctx: RunCo
     return `[${detector.name}:${hash53((ctx.hashSalt ?? '') + original)}]`;
 };
 
-/** Runs a detector everywhere in `text`. */
-export const runDetector = (detector: Detector, text: string, ctx: RunContext): string =>
-    text.replace(detector.pattern, (...args: any[]) => {
+/** Counts the digits 0-9 in `text`. */
+export const countDigits = (text: string): number => {
+    let count = 0;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code > 47 && code < 58) {
+            count += 1;
+        }
+    }
+    return count;
+};
+
+/** False when `text` can't contain a match, judging by the detector's `needs`. Much cheaper than running the pattern. */
+export const canMatch = ({ needs }: Detector, text: string, digits: number): boolean => {
+    if ((needs.digits ?? 0) > digits || (needs.length ?? 0) > text.length) {
+        return false;
+    }
+    return !needs.text || needs.text.every((part) => text.indexOf(part) !== -1);
+};
+
+/**
+ * Runs a detector everywhere in `text`. Pass `digits` when it is already known;
+ * a count taken before other detectors masked parts of the text is fine, as
+ * masking never uncovers new digits.
+ */
+export const runDetector = (
+    detector: Detector,
+    text: string,
+    ctx: RunContext,
+    digits = countDigits(text),
+    pattern = detector.pattern,
+): string => {
+    if (!canMatch(detector, text, digits)) {
+        return text;
+    }
+    return text.replace(pattern, (...args: any[]) => {
         const match: string = args[0];
         if (ctx.validate && detector.validate && !detector.validate(match)) {
             return match;
@@ -60,6 +93,7 @@ export const runDetector = (detector: Detector, text: string, ctx: RunContext): 
         }
         return masked;
     });
+};
 
 /** Turns `dob|pin_?code` into a case-insensitive source: `[dD][oO][bB]|...`. */
 const caseInsensitive = (source: string): string =>
@@ -81,15 +115,22 @@ const labelledPattern = (detector: Detector): RegExp => {
         const separator = detector.context.strict
             ? `["']?\\s*[:=]\\s*["']?`
             : `(?:["']?\\s*[:=]\\s*["']?|[ \\t]+(?:(?:number|num|no\\.?|#)[ \\t]*)?(?:is[ \\t]+|[:=][ \\t]*)?)`;
-        pattern = new RegExp(`((?:${label})[\\w-]*${separator})(?:${source.source})`, source.flags);
+        const start = detector.context.wholeWord ? '(?<![A-Za-z])' : '';
+        pattern = new RegExp(`(${start}(?:${label})[\\w-]*${separator})(?:${source.source})`, source.flags);
         labelledPatterns.set(detector, pattern);
     }
     return pattern as RegExp;
 };
 
+/** What stands between a label and its value; text without any of these has no labelled values. */
+const LABEL_SEPARATOR = /[:= \t]/;
+
 /** Runs a detector only on values that follow a matching label in `text`. */
-export const runLabelled = (detector: Detector, text: string, ctx: RunContext): string =>
-    text.replace(labelledPattern(detector), (...args: any[]) => {
+export const runLabelled = (detector: Detector, text: string, ctx: RunContext, digits = countDigits(text)): string => {
+    if (!canMatch(detector, text, digits) || !LABEL_SEPARATOR.test(text)) {
+        return text;
+    }
+    return text.replace(labelledPattern(detector), (...args: any[]) => {
         const label: string = args[1];
         const value = (args[0] as string).slice(label.length);
         if (ctx.validate && detector.validate && !detector.validate(value)) {
@@ -101,6 +142,7 @@ export const runLabelled = (detector: Detector, text: string, ctx: RunContext): 
         }
         return label + masked;
     });
+};
 
 export interface WalkOptions {
     /** Masks one string value. `key` is the nearest property name, `path` like `user.contacts[0].email`. */
@@ -289,6 +331,22 @@ export const DEFAULT_SENSITIVE_KEYS: (string | RegExp)[] = [
     /^credentials?$/i,
 ];
 
+/** Remembers the results of a pure function of a property name. Keys can come from user data, so the cache is limited. */
+export const cachedByKey = <T>(compute: (key: string) => T, limit = 1000): ((key: string) => T) => {
+    const cache = new Map<string, T>();
+    return (key) => {
+        let result = cache.get(key);
+        if (result === undefined) {
+            result = compute(key);
+            if (cache.size >= limit) {
+                cache.clear();
+            }
+            cache.set(key, result);
+        }
+        return result;
+    };
+};
+
 const normalizeKey = (key: string): string => key.toLowerCase().replace(/[-_\s]/g, '');
 
 /**
@@ -300,10 +358,10 @@ export const keyMatcher = (keys: (string | RegExp)[]): ((key: string) => boolean
     const patterns = keys
         .filter((k): k is RegExp => k instanceof RegExp)
         .map((k) => new RegExp(k.source, k.flags.replace(/[gy]/g, '')));
-    return (key) => {
+    return cachedByKey((key) => {
         const normalized = normalizeKey(key);
         return names.has(normalized) || patterns.some((pattern) => pattern.test(key) || pattern.test(normalized));
-    };
+    });
 };
 
 /**
@@ -329,6 +387,9 @@ export const redactLabelledSecrets = (
     redaction: string,
     onMatch?: () => void,
 ): string => {
+    if (!LABEL_SEPARATOR.test(text)) {
+        return text;
+    }
     let result = '';
     let last = 0;
     SECRET_LABEL.lastIndex = 0;

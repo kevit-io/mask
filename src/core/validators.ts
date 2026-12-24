@@ -87,7 +87,7 @@ export const isValidIPv4 = (value: string): boolean => {
 
 /** US Social Security Numbers: area not 000, 666 or 900-999; group not 00; serial not 0000. */
 export const isValidSSN = (value: string): boolean => {
-    const match = /^(\d{3})-?(\d{2})-?(\d{4})$/.exec(value);
+    const match = /^(\d{3})(\d{2})(\d{4})$/.exec(digitsOf(value));
     if (!match) {
         return false;
     }

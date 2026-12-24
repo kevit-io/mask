@@ -15,6 +15,7 @@
  */
 import { DETECTOR_BY_NAME as D, DetectorName } from '../core/detectors';
 import {
+    countDigits,
     DEFAULT_REDACTION,
     DEFAULT_SENSITIVE_KEYS,
     keyMatcher,
@@ -64,15 +65,18 @@ const DEFAULT_PIPELINE: DetectorName[] = [
 
 const isSensitiveKey = keyMatcher(DEFAULT_SENSITIVE_KEYS);
 
-const maskAll = (value: string, key: string | undefined): string =>
-    DEFAULT_PIPELINE.reduce((text, name) => {
+const maskAll = (value: string, key: string | undefined): string => {
+    const redacted = redactLabelledSecrets(value, isSensitiveKey, DEFAULT_REDACTION);
+    const digits = countDigits(redacted);
+    return DEFAULT_PIPELINE.reduce((text, name) => {
         if (name !== 'username') {
-            return runDetector(D[name], text, LEGACY);
+            return runDetector(D[name], text, LEGACY, digits);
         }
         // Usernames have no format of their own: only mask username/login fields and labels.
-        const labelled = runLabelled(D.username, text, LEGACY);
-        return key && D.username.context!.key.test(key) ? runDetector(D.username, labelled, LEGACY) : labelled;
-    }, redactLabelledSecrets(value, isSensitiveKey, DEFAULT_REDACTION));
+        const labelled = runLabelled(D.username, text, LEGACY, digits);
+        return key && D.username.context!.key.test(key) ? runDetector(D.username, labelled, LEGACY, digits) : labelled;
+    }, redacted);
+};
 
 /** Masks Social Security Numbers (XXX-XX-XXXX). */
 export const updateMaskedSSN = maskWith('ssn');

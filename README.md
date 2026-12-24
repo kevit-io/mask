@@ -56,6 +56,7 @@ mask({
 - **Check digits are validated.** Card numbers (Luhn), Aadhaar numbers (Verhoeff), IBANs (mod-97), IPv4 addresses and SSNs are only masked when they are valid, so `1234 5678 9012 3456` is left alone.
 - **More secrets are detected:** bearer tokens, JWTs, UPI IDs, GSTINs, IFSC codes, Indian driving licences, voter IDs (on matching fields and labels) and international phone numbers.
 - **Codes stay readable.** A 10-digit number inside a code such as `INV-9876543210` or `ORDER_9876543210` is not masked as a mobile number.
+- **Common ways of writing a value are covered.** Indian numbers may be grouped (`98333 16908`, `+91 983 331 6908`, `+91 22 2345 6789`). Next to a matching field name or label, SSNs may have no dashes (`ssn 123456789`) and dates of birth may name the month or use dots (`born on 1 Jan 1990`, `DOB: 01.01.1990`).
 
 ### Options
 ```ts
@@ -335,7 +336,7 @@ updateMaskedCustom('order ORD-12345', /ORD-\d+/g, 'ORD-*****'); // 'order ORD-**
 | updateMaskedAdharaCardNumber | 12-digit Aadhaar numbers | `123456789012` → `XXXXXXXX9012` |
 | updateMaskedDob | Dates of birth (DD/MM/YYYY, YYYY-MM-DD, …) | `01/01/1990` → `XX/XX/XXXX` |
 | updateMaskedEmailId | Email addresses | `abc@xyc.com` → `XXXXXX@XXX.XX` |
-| updateMaskedMobileNumber | 10-digit mobile numbers starting with 6–9, with or without `+91`, `91` or `0` in front | `9833316908` → `9833XXXX08` |
+| updateMaskedMobileNumber | 10-digit mobile numbers starting with 6–9, with or without `+91`, `91` or `0` in front, together or grouped (`98333 16908`); any 10-digit number after `+91` | `9833316908` → `9833XXXX08` |
 | updateMaskedPanCard | PAN card numbers | `ABBPG6789L` → `AXXXXXXXXL` |
 | updateMaskedPassportNumber | Passport numbers (one letter, 7 digits) | `A2190457` → `A2XXXX57` |
 | updateMaskedPinCode | 6-digit PIN codes | `360001` → `3XXXX1` |

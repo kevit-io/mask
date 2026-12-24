@@ -1,5 +1,7 @@
 import { Detector, DetectorName, DETECTORS, GROUP_NAMES, GroupName } from './core/detectors';
 import {
+    cachedByKey,
+    countDigits,
     DEFAULT_REDACTION,
     DEFAULT_SENSITIVE_KEYS,
     keyMatcher,
@@ -130,6 +132,27 @@ const expandReplacement = (replacement: string, { match, captures, offset, input
         return token;
     });
 
+type Step = (text: string, ctx: RunContext, digits: number) => string;
+
+/** Decides how each detector runs on values with this property name: everywhere, or only after its labels. */
+const planSteps = (detectors: Detector[], key: string | undefined): Step[] => {
+    const steps: Step[] = [];
+    for (const detector of detectors) {
+        if (key !== undefined && detector.context?.key.test(key)) {
+            const pattern = detector.contextPattern ?? detector.pattern;
+            steps.push((text, ctx, digits) => runDetector(detector, text, ctx, digits, pattern));
+            continue;
+        }
+        if (detector.context) {
+            steps.push((text, ctx, digits) => runLabelled(detector, text, ctx, digits));
+        }
+        if (!detector.context || detector.everywhere) {
+            steps.push((text, ctx, digits) => runDetector(detector, text, ctx, digits));
+        }
+    }
+    return steps;
+};
+
 /**
  * Creates a reusable masker with its own settings.
  *
@@ -154,6 +177,9 @@ export const createMasker = (options: MaskerOptions = {}): Masker => {
     if (['partial', 'full', 'fixed', 'hash'].indexOf(style) === -1) {
         throw new Error(`@kevit/mask: unknown maskStyle "${style}". Use partial, full, fixed or hash`);
     }
+
+    const stepsWithoutKey = planSteps(detectors, undefined);
+    const stepsForKey = cachedByKey((key) => planSteps(detectors, key));
 
     const run = (data: any, report?: Map<string, Finding>) => {
         const record = (type: string, path: string) => {
@@ -182,18 +208,9 @@ export const createMasker = (options: MaskerOptions = {}): Masker => {
                 let text = isSensitiveKey
                     ? redactLabelledSecrets(value, isSensitiveKey, redactWith, () => record('key', path))
                     : value;
-                for (const detector of detectors) {
-                    if (!detector.context) {
-                        text = runDetector(detector, text, ctx);
-                    } else if (key !== undefined && detector.context.key.test(key)) {
-                        text = runDetector(
-                            detector.contextPattern ? { ...detector, pattern: detector.contextPattern } : detector,
-                            text,
-                            ctx,
-                        );
-                    } else {
-                        text = runLabelled(detector, text, ctx);
-                    }
+                const digits = countDigits(text);
+                for (const step of key === undefined ? stepsWithoutKey : stepsForKey(key)) {
+                    text = step(text, ctx, digits);
                 }
                 for (const rule of custom) {
                     text = text.replace(rule.pattern, (...args: any[]) => {
